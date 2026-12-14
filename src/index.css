@@ -144,3 +144,18 @@
 .watch-title-row>div:first-child{min-width:0}
 .watch-actions .avatar{background:#7357e8;color:#fff}
 .watch-shell.tablet .watch-title-row{flex-direction:column;align-items:flex-start;gap:10px}
+
+/* Supplied KIDSTube brand artwork */
+.logo{width:auto;min-width:0;gap:0}
+.logo img{display:block;height:68px;width:220px;object-fit:contain;object-position:left center}
+.topbar .logo{flex:0 0 auto;min-width:220px}
+.watch-top .logo{min-width:220px;margin-left:4px}
+.drawer-head .logo img{height:48px;width:150px}
+.showcase-title .logo img{height:44px;width:155px}
+.app-shell.tablet .topbar .logo{min-width:150px}
+.app-shell.tablet .topbar .logo img{height:58px;width:150px}
+.app-shell.mobile .topbar .logo{display:flex;min-width:96px}
+.app-shell.mobile .topbar .logo img{height:44px;width:96px}
+.app-shell.mobile .topbar{gap:5px}
+.app-shell.mobile .topbar .searchbox{max-width:none}
+.app-shell.mobile .topbar .searchbox input{font-size:11px}

@@ -92,7 +92,7 @@ const navItems = [
   ['Sports',Trophy],['Favorites',Heart],['Watch History',History]
 ] as const
 
-function Logo(){return <div className="logo"><div className="logo-mark"><Play fill="white" size={18}/></div><span>KIDS<span>Tube</span></span></div>}
+function Logo(){return <div className="logo"><img src="/kidstube-logo.png" alt="KIDSTube - Learn, Play, Grow" /></div>}
 
 function createThumbnailFallback(category:string,title:string){
   const safeTitle=title.replace(/[<>&"]/g,'').slice(0,28)
@@ -142,7 +142,8 @@ function AppShell({device}: {device:'desktop'|'tablet'|'mobile'}){
     {drawer&&<div className="drawer-backdrop" onClick={()=>setDrawer(false)}><aside className="drawer" onClick={e=>e.stopPropagation()}><div className="drawer-head"><Logo/><button onClick={()=>setDrawer(false)}><X/></button></div><SideNav active={activeNav} setActive={n=>{setActiveNav(n);setDrawer(false)}} setCategory={setActiveCategory}/></aside></div>}
     <header className="topbar">
       {isMobile&&<button className="icon-btn" onClick={()=>setDrawer(true)}><Menu/></button>}
-      {!isMobile&&<Logo/>}{!isMobile&&<button className="tablet-menu" onClick={()=>setDrawer(true)}><Menu/></button>}
+      <Logo/>
+      {!isMobile&&<button className="tablet-menu" onClick={()=>setDrawer(true)}><Menu/></button>}
       {searchAllowed&&<div className="searchbox"><Search size={18}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="What do you want to learn or watch?"/><button onClick={()=>setSearch('')}><X size={14}/></button></div>}
       {kidsLock&&<div className="safe-lock" role="status"><ShieldCheck/><span>You're in Safe Kids Mode!</span></div>}
       <div className="top-actions">
