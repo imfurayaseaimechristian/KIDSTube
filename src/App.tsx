@@ -5,15 +5,15 @@ import {
   ShieldCheck, Sparkles, Trophy, UserRound, X, BookOpen, Calculator,
   Dices, Moon, Telescope, Clapperboard, ChevronUp, ChevronDown
 } from 'lucide-react'
+import { SEED_CATALOG, SOURCE_LABELS, VERTICAL_SOURCES, parseVideoLink, playerUrl, thumbnailUrl, type Age, type Catalog, type CatalogItem, type HomeRow, type Source } from '../shared/catalog'
 
-type Age = '3-5' | '6-8' | '9-12'
-type Source = 'youtube' | 'instagram'
-type Short = { id:string; title:string; channel:string; category:string; age:Age }
-type Video = { id:string; title:string; channel:string; duration:string; category:string; age:Age; thumbnail:string; description:string; source?:Source; via?:string; custom?:boolean }
+type Short = { id:string; title:string; channel:string; category:string; age:Age; source:Source; externalId:string; thumbnail:string }
+type Video = { id:string; title:string; channel:string; duration:string; category:string; age:Age; thumbnail:string; description:string; source?:Source; externalId?:string; via?:string; custom?:boolean; homeRows?:HomeRow[] }
 
 type SharedState = {
   videos:Video[]
   shorts:Short[]
+  categories:string[]
   addCustomVideo:(video:Video)=>void
   removeCustomVideo:(id:string)=>void
   selected: Video|null
@@ -61,93 +61,26 @@ type SharedState = {
 const SharedContext = createContext<SharedState|null>(null)
 function useShared(){ const context=useContext(SharedContext); if(!context) throw new Error('Shared KIDSTUBE state is unavailable'); return context }
 
-const categories = ['Educational','Mathematics','Science','English','Reading','Animals','Nature','Space','History','Geography','Cartoons','Funny','Music','Nursery Rhymes','Bedtime','Fairy Tales','Drawing','Arts & Crafts','DIY','Cooking','Sports','Dance','Technology','Wellbeing']
+// The catalog (videos, shorts, categories) comes from the KIDSTube API, which reads it from
+// PostgreSQL and is managed in the CMS at /cms. shared/catalog.ts holds an offline copy.
+type AppCatalog = { categories:string[]; videos:Video[]; shorts:Short[] }
+// App-side ids: YouTube ids stay bare (so saved favourites keep working), others get a prefix.
+const appId=(source:Source,externalId:string)=>source==='youtube'?externalId:source==='instagram'?`ig-${externalId}`:`${source}-${externalId}`
+const externalIdOf=(video:Video)=>video.externalId??video.id.replace(/^ig-/,'')
+const sourceOf=(video:{source?:Source})=>video.source??'youtube'
+function toVideo(item:CatalogItem):Video{
+  return {id:appId(item.source,item.externalId),externalId:item.externalId,title:item.title,channel:item.channel,duration:item.duration||(VERTICAL_SOURCES.includes(item.source)?'Reel':''),category:item.category,age:item.age,thumbnail:item.thumbnail,description:item.description,source:item.source,via:item.via??undefined,homeRows:item.homeRows}
+}
+function toAppCatalog(catalog:Catalog):AppCatalog{
+  // Shorts and reels from every platform go to the Shorts feed; everything else to the video player.
+  return {
+    categories:catalog.categories,
+    videos:catalog.videos.map(toVideo),
+    shorts:catalog.shorts.map(v=>({id:appId(v.source,v.externalId),externalId:v.externalId,source:v.source,thumbnail:v.thumbnail,title:v.title,channel:v.channel,category:v.category,age:v.age})),
+  }
+}
+const OFFLINE_CATALOG=toAppCatalog(SEED_CATALOG)
 
-const yt=(id:string)=>`https://i.ytimg.com/vi/${id}/hqdefault.jpg`
-// Every ID below was verified against YouTube oEmbed (exists + embeddable).
-const builtInVideos: Video[] = ([
-  {id:'PRwOBRpCxdY',title:'What Animals Live in the Rainforest?',channel:'Twinkl Educational',duration:'3:43',category:'Animals',age:'6-8',description:'Explore the incredible creatures that live in our rainforests.'},
-  {id:'7S7fO7I3mRQ',title:'Learn to Count from 1 to 100!',channel:'Numberblocks',duration:'2:03:41',category:'Mathematics',age:'3-5',description:'Join the Numberblocks for a bright and bouncy counting adventure.'},
-  {id:'UQjT5uKp2hg',title:'Why Are There Seasons?',channel:'SciShow Kids',duration:'2:20',category:'Science',age:'6-8',description:'Discover how Earth’s tilt gives us different seasons.'},
-  {id:'Y7QvqbwRjLQ',title:'What Makes a Good Story?',channel:'BBC Learning English',duration:'6:17',category:'Reading',age:'9-12',description:'Learn how characters, conflict and choice shape a memorable story.'},
-  {id:'ChqnN3cKzXQ',title:'ABC Phonics Chant for Children',channel:'Tora the Teacher',duration:'4:23',category:'English',age:'3-5',description:'Make letter sounds and build your earliest reading skills.'},
-  {id:'VNNvCNOh_Bg',title:'Dinosaurs | The Dr. Binocs Show',channel:'Peekaboo Kidz',duration:'3:27',category:'History',age:'6-8',description:'Travel back in time and meet amazing prehistoric creatures.'},
-  {id:'ncORPosDrjI',title:'The Water Cycle | The Dr. Binocs Show',channel:'Peekaboo Kidz',duration:'3:08',category:'Nature',age:'6-8',description:'Follow a drop of water as it travels through the world.'},
-  {id:'w36yxLgwUOc',title:'Our Solar System | The Dr. Binocs Show',channel:'Peekaboo Kidz',duration:'4:22',category:'Space',age:'9-12',description:'Tour the planets, moons and wonders of our solar system.'},
-  {id:'K6DSMZ8b3LE',title:'Seven Continents Song',channel:'Hopscotch Songs',duration:'2:02',category:'Geography',age:'3-5',description:'Sing along while learning the names of Earth’s continents.'},
-  {id:'KWSFYpdbar4',title:'Jellyfish for Kids',channel:'Learn Bright',duration:'7:05',category:'Animals',age:'6-8',description:'Glide through the ocean and discover dazzling jellyfish.'},
-  {id:'t6wv0LXYQr4',title:'How to Draw a Baby Tiger',channel:'Art for Kids Hub',duration:'9:32',category:'Drawing',age:'6-8',description:'Follow easy steps to draw a friendly big cat.'},
-  {id:'0hThMoHB88w',title:'Paper Rockets – STEM Activity',channel:'Science Buddies',duration:'1:42',category:'DIY',age:'9-12',description:'Create a simple paper rocket and learn about forces.'},
-  {id:'XqZsoesa55w',title:'Baby Shark Dance',channel:'Pinkfong',duration:'2:16',category:'Music',age:'3-5',description:'A cheerful dance and music video for little movers.'},
-  {id:'9UasekNr8KI',title:'The Wheels on the Bus',channel:'Super Simple Songs',duration:'2:36',category:'Nursery Rhymes',age:'3-5',description:'Sing and move along with a classic nursery rhyme.'},
-  {id:'Zu5EOcd-L4U',title:'Milo the Sleepy Mouse',channel:'Snuggle',duration:'23:58',category:'Bedtime',age:'3-5',description:'A calm bedtime tale to help little explorers wind down.'},
-  {id:'-gdcgnSrUvU',title:'The Three Little Pigs',channel:'Fairy Tales and Stories for Kids',duration:'7:01',category:'Fairy Tales',age:'6-8',description:'Retelling a classic tale with smart lessons about planning.'},
-  {id:'9vdO2Qm7q1w',title:'Make Your Own Cardboard Castle',channel:'Kidspot',duration:'0:51',category:'Arts & Crafts',age:'9-12',description:'Turn everyday cardboard into a bright fantasy castle.'},
-  {id:'WsWhi2oxl4E',title:'Quick Frozen Fruit Snack',channel:'Lisa Nguyen',duration:'0:21',category:'Cooking',age:'6-8',description:'Create a colorful fruit snack with a grown-up.'},
-  {id:'skSbg1IGup8',title:'Morning Kids Workout',channel:'Little Sports',duration:'15:41',category:'Sports',age:'6-8',description:'Stretch, hop and move through a playful morning routine.'},
-  {id:'BQ9q4U2P3ig',title:'Banana Banana Meatball Dance',channel:'GoNoodle',duration:'3:09',category:'Dance',age:'3-5',description:'Get moving with a simple, joyful dance-along.'},
-  {id:'lpeyoRSpMNg',title:'What Is Coding?',channel:'Scratch Garden',duration:'3:19',category:'Technology',age:'9-12',description:'A friendly introduction to instructions, logic and coding.'},
-  {id:'LvWjMWnLfww',title:'The Feelings Song with Elmo',channel:'Sesame Street',duration:'1:47',category:'Wellbeing',age:'3-5',description:'Learn to recognize big feelings and healthy ways to talk about them.'},
-  {id:'MEpTX_EujRs',title:'Famous Inventions for Kids!',channel:'Vooks',duration:'8:53',category:'Educational',age:'9-12',description:'Test your knowledge of clever inventions and inventors.'},
-  {id:'qEGx2PWNs1k',title:'Fun Riddles for Smart Kids',channel:'Quiz Dino',duration:'32:46',category:'Funny',age:'9-12',description:'Try these short riddles and train your creative thinking.'}
-] as Omit<Video,'thumbnail'>[]).map(v=>({...v,thumbnail:yt(v.id),source:'youtube' as const}))
-
-// Picked from https://kidvideo.org/ — that site lists YouTube videos, so these play through
-// YouTube's embedded player like the rest. IDs checked with YouTube oEmbed on 2026-12-15.
-const kidVideoPicks: Video[] = ([
-  {id:'vXIz152zx6E',title:'Wiggle, Bounce, and Shake! Dance Compilation',channel:'Danny Go!',duration:'20:14',category:'Dance',age:'3-5',description:'Get moving with a big compilation of Danny Go! dance songs.'},
-  {id:'UqrHmWbQvYM',title:'The Floor Is Lava 2: Into the Volcano!',channel:'Danny Go!',duration:'3:49',category:'Sports',age:'6-8',description:'A brain-break game: jump, freeze and keep off the lava!'},
-  {id:'elk5PpYyF-M',title:'Brand New Day! Good Morning Wake Up Dance',channel:'Danny Go!',duration:'3:00',category:'Dance',age:'3-5',description:'A cheerful wake-up dance to start the day.'},
-  {id:'ufnagMewn4E',title:'Spooky Spiders Everywhere! Floor is Lava Game',channel:'Danny Go!',duration:'4:19',category:'Sports',age:'6-8',description:'A Halloween brain break full of jumping and dodging.'},
-  {id:'Av_U0SP2aBI',title:"Danny's Sleigh Ride Adventure! Christmas Brain Break",channel:'Danny Go!',duration:'4:04',category:'Dance',age:'3-5',description:'Ride the sleigh and dance through a snowy adventure.'},
-  {id:'6qs0gGxb_Ms',title:'Santa Freeze Dance!',channel:'Danny Go!',duration:'3:29',category:'Dance',age:'3-5',description:'Dance, then freeze like a snowman when the music stops!'},
-  {id:'oyh7S8H4r4Y',title:'Sick Song + More Nursery Rhymes',channel:'CoComelon',duration:'32:45',category:'Nursery Rhymes',age:'3-5',description:'Sing along with JJ and friends in classic nursery rhymes.'},
-  {id:'IRWp-q4em_0',title:'Johny Johny Yes Papa! Sign Language for Kids',channel:'CoComelon with ASL',duration:'1:06:12',category:'English',age:'3-5',description:'Learn simple sign language while singing favourite songs.'},
-  {id:'W-P8UvOwvrY',title:'Rock-A-Bye Baby + More Nursery Rhymes',channel:'CoComelon',duration:'36:27',category:'Bedtime',age:'3-5',description:'Gentle nursery rhymes for a calm wind-down.'},
-  {id:'020g-0hhCAU',title:'Baby Shark (CoComelon)',channel:'CoComelon',duration:'2:25',category:'Nursery Rhymes',age:'3-5',description:'Doo doo doo! The Baby Shark song with CoComelon.'},
-  {id:'3Ow2-H3KnRc',title:'Candy Town - Kids Song',channel:'Kids Diana Show',duration:'2:19',category:'Music',age:'3-5',description:'A sweet sing-along song with Diana and Roma.'},
-  {id:'t6q-_1rRuz4',title:'Golden - Lyric Music Video Cover',channel:'The Fun Squad',duration:'3:50',category:'Music',age:'6-8',description:'A family-friendly lyric video cover to sing along with.'},
-  {id:'p1KcY_hCeFY',title:"Oliver's Best 1 Hour of Fun Videos",channel:'Diana and Roma EN',duration:'1:01:57',category:'Funny',age:'3-5',description:'An hour of playful adventures with Oliver.'},
-] as Omit<Video,'thumbnail'>[]).map(v=>({...v,thumbnail:yt(v.id),source:'youtube' as const,via:'KidVideo.org'}))
-
-const videos: Video[] = [...builtInVideos,...kidVideoPicks]
-
-// YouTube Shorts from kids' channels (each checked with YouTube oEmbed: exists, embeddable, vertical).
-const shortsList: Short[] = [
-  {id:'n3k51_yt6D8',title:'The Lightning Capital of the World',channel:'SciShow Kids',category:'Science',age:'6-8'},
-  {id:'jSMGkm1oMAo',title:'Maiasaura: A Good Dinosaur Mom!',channel:'SciShow Kids',category:'Science',age:'6-8'},
-  {id:'WBrKpFCluKI',title:"The World's Biggest Hailstone",channel:'SciShow Kids',category:'Science',age:'6-8'},
-  {id:'cQ8AksGhtE0',title:'Why do they put salt on sidewalks in winter?',channel:'SciShow Kids',category:'Science',age:'6-8'},
-  {id:'uD7GygtPK1c',title:"Platybelodon: Elephants' Ancient Cousin",channel:'SciShow Kids',category:'Science',age:'6-8'},
-  {id:'0FwHdjOEIpY',title:'The Amazing Elephant Seal',channel:'SciShow Kids',category:'Science',age:'6-8'},
-  {id:'CTgJJqGCG8Q',title:'Deep Sea Scientists Discover an Ocean Floor Void',channel:'Scratch Garden',category:'Science',age:'6-8'},
-  {id:'GJuO4MzYrtI',title:'Thank You Teachers!',channel:'SciShow Kids',category:'Science',age:'6-8'},
-  {id:'iNNdgnAAePQ',title:"Ten's Top Ten!",channel:'Numberblocks',category:'Mathematics',age:'3-5'},
-  {id:'4LZol-EMywE',title:'Now You See Us',channel:'Numberblocks',category:'Mathematics',age:'3-5'},
-  {id:'Jti_Px5Kxk4',title:'How Many Numberblob Baubles Can You Count?',channel:'Numberblocks',category:'Mathematics',age:'3-5'},
-  {id:'X_jvrH6khls',title:'How Many Sleeps Until Christmas?',channel:'Numberblocks',category:'Mathematics',age:'3-5'},
-  {id:'VWMINlOKbl0',title:'The Snowy Legend of Big Tum',channel:'Numberblocks',category:'Mathematics',age:'3-5'},
-  {id:'6Ri91CJZqqI',title:'On the Twelfth Day of Christmas',channel:'Numberblocks',category:'Mathematics',age:'3-5'},
-  {id:'_p-dcmGWk08',title:'Money Math Made Easy: Puppy Quarter Counter',channel:'Scratch Garden',category:'Mathematics',age:'6-8'},
-  {id:'6lYiZaOUHmc',title:"Let's Stop Being Afraid of Math Mistakes!",channel:'Scratch Garden',category:'Mathematics',age:'6-8'},
-  {id:'h_Bgbr2HbM4',title:'Learn Long O Vowel Sounds',channel:'Scratch Garden',category:'English',age:'6-8'},
-  {id:'gQ9WePcTOg8',title:'A Pickle and a Backpack: Fun with Digraphs',channel:'Scratch Garden',category:'English',age:'6-8'},
-  {id:'TAqTGzvQ59s',title:"Draw Santa's Sleigh of the Future!",channel:'Art for Kids Hub',category:'Drawing',age:'6-8'},
-  {id:'pr_QK_B4Y1Q',title:'Draw Your Dream Snow Fort!',channel:'Art for Kids Hub',category:'Drawing',age:'6-8'},
-  {id:'EYLaVEYKQ8Y',title:'Birds On A Wire Craft',channel:'Super Simple Songs',category:'Drawing',age:'3-5'},
-  {id:'FHTgOFIh8l8',title:'Your Brain on Art: The Power of Form',channel:'Scratch Garden',category:'Drawing',age:'6-8'},
-  {id:'2KfJSgTk1w4',title:'Do Giraffes Wear Shoes?',channel:'Art for Kids Hub',category:'Drawing',age:'6-8'},
-  {id:'xAQ_rbdE3mY',title:'A Fish Tank… in a Toilet?',channel:'Art for Kids Hub',category:'Drawing',age:'6-8'},
-  {id:'iB2JoKjhOGE',title:'Happy Super Simple Day!',channel:'Super Simple Songs',category:'Music',age:'3-5'},
-  {id:'NFP_RP7Jh5c',title:'Head, Shoulders, Knees and Toes: World Cup Edition',channel:'Super Simple Songs',category:'Music',age:'3-5'},
-  {id:'p0V1yFG-X_k',title:'Merry Christmas from Santa!',channel:'Super Simple Songs',category:'Music',age:'3-5'},
-  {id:'TCOUVbjcARc',title:'Silliness With Santa! Ho ho ho!',channel:'Super Simple Songs',category:'Music',age:'3-5'},
-  {id:'KDVZLj_O_uM',title:'Coach Crab Trains a Sea Turtle for the Big Race',channel:'Nat Geo Kids',category:'Animals',age:'6-8'},
-  {id:'nwp6GymiO2s',title:'Baby Fox Siblings Getting Their Zoomies Out!',channel:'Nat Geo Kids',category:'Animals',age:'6-8'},
-  {id:'1ZlRZaK0aB8',title:'These Creepy Crawlers Glow in the Dark!',channel:'Nat Geo Kids',category:'Animals',age:'6-8'},
-  {id:'6O0gqbStyvk',title:'These Monkeys Are Chilling',channel:'Nat Geo Kids',category:'Animals',age:'6-8'},
-  {id:'bVmR992NFSM',title:'Bloopers from Weird But True!',channel:'Nat Geo Kids',category:'Animals',age:'6-8'},
-]
 const shortThumb=(id:string)=>`https://i.ytimg.com/vi/${id}/oardefault.jpg`
 
 // Mix topics so scrolling moves from one subject to the next (maths, science, music...).
@@ -160,8 +93,12 @@ function interleaveByCategory(items:Short[]){
 }
 
 function ShortThumb({short}:{short:Short}){
-  const [src,setSrc]=useState(shortThumb(short.id))
-  const fallback=()=>setSrc(`https://i.ytimg.com/vi/${short.id}/hqdefault.jpg`)
+  if(short.source!=='youtube') return short.thumbnail?<FallbackImg src={short.thumbnail} title={short.title} category={short.category} lazy/>:<img src={createThumbnailFallback(short.category,short.title)} alt={short.title}/>
+  return <YouTubeShortThumb short={short}/>
+}
+function YouTubeShortThumb({short}:{short:Short}){
+  const [src,setSrc]=useState(shortThumb(short.externalId))
+  const fallback=()=>setSrc(`https://i.ytimg.com/vi/${short.externalId}/hqdefault.jpg`)
   // a missing vertical thumbnail comes back as a 120x90 grey placeholder, not an error
   return <img src={src} alt={short.title} loading="lazy" onError={fallback} onLoad={e=>{if(e.currentTarget.naturalWidth<=120&&src.includes('oardefault')) fallback()}}/>
 }
@@ -211,16 +148,18 @@ function ShortsView({device,startId}:{device:'desktop'|'tablet'|'mobile';startId
   },[timeUp,addWatchTime])
 
   if(!current) return <div className="shorts-view empty"><Clapperboard/><h2>No shorts to show</h2><p>Ask a parent to allow more categories or ages.</p></div>
-  const related=feed.filter(v=>v.category===current.category&&v.id!==current.id)
+  // Same subject first; if this is the only one, suggest other shorts instead of an empty tray.
+  const sameTopic=feed.filter(v=>v.category===current.category&&v.id!==current.id)
+  const related=sameTopic.length?sameTopic:feed.filter(v=>v.id!==current.id).slice(0,12)
   return <div className={`shorts-view ${device}`}>
     <div className="shorts-feed" ref={feedRef}>
       {feed.map((short,index)=><section className="short-slide" key={short.id} data-index={index}>
         <div className="short-frame">
           {index===active&&!timeUp
-            ?<iframe src={`https://www.youtube.com/embed/${short.id}?autoplay=1&loop=1&playlist=${short.id}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3`} title={short.title} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen/>
+            ?<iframe src={short.source==='youtube'?`https://www.youtube.com/embed/${short.externalId}?autoplay=1&loop=1&playlist=${short.externalId}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3`:playerUrl(short.source,short.externalId)} title={short.title} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen/>
             :<button className="short-poster" onClick={()=>goTo(index)} aria-label={`Play ${short.title}`}><ShortThumb short={short}/><span><Play fill="white"/></span></button>}
           {index===active&&!timeUp&&related.length>0&&<div className={`short-tray${trayOpen?'':' closed'}`}>
-            <div className="short-tray-head"><span className="short-tray-tag">{short.category}</span><strong>More like this</strong><button onClick={()=>setTrayOpen(!trayOpen)} aria-label={trayOpen?'Hide related shorts':'Show related shorts'}>{trayOpen?<ChevronDown/>:<ChevronUp/>}</button></div>
+            <div className="short-tray-head"><span className="short-tray-tag">{short.category}</span><strong>{sameTopic.length?'More like this':'More shorts'}</strong><button onClick={()=>setTrayOpen(!trayOpen)} aria-label={trayOpen?'Hide related shorts':'Show related shorts'}>{trayOpen?<ChevronDown/>:<ChevronUp/>}</button></div>
             {trayOpen&&<div className="short-tray-row">{related.map(r=><button key={r.id} onClick={()=>goTo(feed.indexOf(r))}><ShortThumb short={r}/><span>{r.title}</span></button>)}</div>}
           </div>}
           {index===active&&timeUp&&<div className="short-break"><div>☾</div><h2>Time for a break!</h2><p>That's all the watching for today.</p></div>}
@@ -239,18 +178,6 @@ function ShortsShelf({onOpen}:{onOpen:(id:string)=>void}){
   return <section className="video-section shorts-shelf"><div className="section-heading"><div><p className="eyebrow">Quick and fun</p><h2><Clapperboard/> Shorts</h2></div><button className="see-all" onClick={()=>onOpen(allowed[0].id)}>Watch shorts <ChevronRight/></button></div><div className="shorts-shelf-row">{interleaveByCategory(allowed).slice(0,10).map(short=><button key={short.id} className="short-card" onClick={()=>onOpen(short.id)}><ShortThumb short={short}/><span className="short-card-tag">{short.category}</span><strong>{short.title}</strong></button>)}</div></section>
 }
 
-// Turns a pasted YouTube or Instagram link into a video id + source.
-function parseVideoLink(link:string):{source:Source;key:string}|null{
-  let url:URL
-  try{url=new URL(link.trim().startsWith('http')?link.trim():`https://${link.trim()}`)}catch{return null}
-  const host=url.hostname.replace(/^www\.|^m\./,'')
-  const parts=url.pathname.split('/').filter(Boolean)
-  if(host==='instagram.com'&&['reel','reels','p','tv'].includes(parts[0])&&parts[1]&&/^[\w-]+$/.test(parts[1])) return {source:'instagram',key:parts[1]}
-  const ytId=host==='youtu.be'?parts[0]:host.endsWith('youtube.com')?(url.searchParams.get('v')??(['shorts','embed','live'].includes(parts[0])?parts[1]:undefined)):undefined
-  if(ytId&&/^[\w-]{11}$/.test(ytId)) return {source:'youtube',key:ytId}
-  return null
-}
-const igCode=(video:Video)=>video.id.replace(/^ig-/,'')
 
 const navItems = [
   ['Home',Home],['Shorts',Clapperboard],['Explore',Compass],['Educational',BookOpen],['Entertainment',Sparkles],['Music',Music2],
@@ -269,8 +196,18 @@ function createThumbnailFallback(category:string,title:string){
 // YouTube answers a missing/removed video with HTTP 200 and a grey 120x90 placeholder,
 // so onError alone never fires. Treat that size as a failure and walk a fallback chain:
 // hqdefault -> mqdefault -> illustrated SVG card (never an empty grey box).
+// An image that swaps to the illustrated card if it cannot load.
+function FallbackImg({src,title,category,className='',lazy=false}:{src:string;title:string;category:string;className?:string;lazy?:boolean}){
+  const [failed,setFailed]=useState(false)
+  return <img className={className} src={failed?createThumbnailFallback(category,title):src} alt={title} loading={lazy?'lazy':undefined} onError={()=>setFailed(true)}/>
+}
+
 function Thumbnail(props:{video:Video;className?:string}){
-  if(props.video.source==='instagram') return <img className={props.className??''} src={createThumbnailFallback('Instagram reel',props.video.title)} alt={props.video.title}/>
+  const source=sourceOf(props.video)
+  if(source!=='youtube'){
+    if(props.video.thumbnail) return <FallbackImg key={props.video.id} src={props.video.thumbnail} title={props.video.title} category={props.video.category} className={props.className} lazy/>
+    return <img className={props.className??''} src={createThumbnailFallback(`${SOURCE_LABELS[source]} video`,props.video.title)} alt={props.video.title}/>
+  }
   return <YouTubeThumbnail {...props}/>
 }
 function YouTubeThumbnail({video,className=''}:{video:Video;className?:string}){
@@ -331,20 +268,20 @@ function AppShell({device}: {device:'desktop'|'tablet'|'mobile'}){
     {!isMobile&&<aside className={`sidebar ${isTablet?'collapsed':''}`}><SideNav active={activeNav} setActive={setActiveNav} setCategory={setActiveCategory}/></aside>}
     <main className={`main-content${activeNav==='Shorts'?' shorts-mode':''}`}>
       {activeNav==='Shorts'?<ShortsView key={shortStart??'feed'} device={device} startId={shortStart}/>:(activeNav==='Favorites'||activeNav==='Watch History')?<section className="library-page"><div className="library-hero"><div className="library-mascot">{activeNav==='Favorites'?<Heart/>:<History/>}</div><div><p>{activeNav==='Favorites'?'YOUR SPECIAL COLLECTION':'PICK UP WHERE YOU LEFT OFF'}</p><h1>{activeNav}</h1><span>{activeNav==='Favorites'?'Keep all your favorite discoveries together.':'Your recently watched KIDSTUBE adventures live here.'}</span></div></div><div className="section-heading"><div><p className="eyebrow">{activeNav==='Favorites'?'Saved for you':'Recently watched'}</p><h1>{activeNav==='Favorites'?'Your favorites':'Watch history'}</h1></div></div>{filtered.length?<div className="video-grid">{filtered.map(v=><VideoCard key={v.id} video={v} onSelect={()=>selectVideo(v)} favorite={favorites.includes(v.id)} onFavorite={()=>toggleFavorite(v.id)}/>)}</div>:<div className="empty-state library-empty"><div className="empty-illustration">{activeNav==='Favorites'?<Heart/>:<Play/>}</div><h2>{activeNav==='Favorites'?'Build your first favorites list':'Start a new adventure'}</h2><p>{activeNav==='Favorites'?'Tap the heart on any video to save it here.':'Videos you watch will appear here automatically.'}</p><button onClick={()=>setActiveNav('Home')}>Explore videos</button></div>}</section>:<>
-        <div className="category-row">{['All',...categories.filter(c=>allowedCategories.includes(c))].map(c=><button key={c} className={activeCategory===c?'active':''} onClick={()=>setActiveCategory(c)}>{c}</button>)}</div>
+        <div className="category-row">{['All',...shared.categories.filter(c=>allowedCategories.includes(c))].map(c=><button key={c} className={activeCategory===c?'active':''} onClick={()=>setActiveCategory(c)}>{c}</button>)}</div>
         <div className="filter-row"><div className="age-filter">{(['All','3-5','6-8','9-12'] as const).map(a=><button key={a} className={age===a?'active':''} onClick={()=>setAge(a)}>{a==='All'?'All ages':a==='3-5'?'3–5':a==='6-8'?'6–8':'9–12'}</button>)}</div></div>
         {activeNav==='Explore'?<ExplorePage videos={videos} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite} setCategory={(category)=>{setActiveCategory(category);setActiveNav(category==='All'?'Home':'Explore')}}/>:
         search||activeCategory!=='All'?<section className="library-page">{search?null:<div className="category-banner"><div className="category-mascot"><Sparkles/></div><div><p>EXPLORE & DISCOVER</p><h1>{activeCategory}</h1><span>Curated KIDSTUBE adventures for curious minds.</span></div><div className="category-stats"><strong>{browseVideos.length}</strong><span>approved videos</span></div></div>}<div className="section-heading"><div><p className="eyebrow">{search?'Search results':'Browse category'}</p><h1>{search||activeCategory}</h1></div></div>{browseVideos.length?<><div className="video-grid">{browseVideos.map(v=><VideoCard key={v.id} video={v} onSelect={()=>selectVideo(v)} favorite={favorites.includes(v.id)} onFavorite={()=>toggleFavorite(v.id)}/>)}</div>{search&&!filtered.length&&<div className="suggested-searches"><strong>Try exploring:</strong>{['Animals','Space','Music','Science','Drawing'].map(term=><button key={term} onClick={()=>setSearch(term)}>{term}</button>)}</div>}</>:<div className="empty-state"><Search size={38}/><h2>No videos found</h2><p>Try another search or age group. Here are some videos you can watch:</p><div className="empty-popular">{accessible.slice(0,4).map(v=><VideoCard key={v.id} video={v} onSelect={()=>selectVideo(v)} favorite={favorites.includes(v.id)} onFavorite={()=>toggleFavorite(v.id)}/>)}</div></div>}</section>:<>
           <section className="featured"><div className="featured-art"><div className="planet"></div><div className="rocket"><Telescope/></div><div className="feature-stars">✦　·　✦</div></div><div className="featured-copy"><span className="feature-badge">Featured today</span><h1>Blast off into<br/>space adventures!</h1><p>Explore planets, stars and the wonders above us.</p><button onClick={()=>featuredVideo&&selectVideo(featuredVideo)}><Play fill="white"/> Watch now</button></div></section>
           <ShortsShelf onOpen={openShorts}/>
           <VideoSection title="Continue watching" videos={watched} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
-          <VideoSection title="Popular videos" videos={[videos[12],videos[13],videos[18],videos[1],videos[19]]} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
-          <VideoSection title="Recommended for your age" videos={[videos[1],videos[4],videos[8],videos[13],videos[14]]} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
-          <VideoSection title="Educational videos" videos={[videos[2],videos[7],videos[22],videos[3],videos[6]]} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
+          <VideoSection title="Popular videos" videos={accessible.filter(v=>v.homeRows?.includes('popular'))} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
+          <VideoSection title="Recommended for your age" videos={accessible.filter(v=>v.homeRows?.includes('recommended'))} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
+          <VideoSection title="Educational videos" videos={accessible.filter(v=>v.homeRows?.includes('educational'))} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
           <VideoSection title="From KidVideo.org" videos={accessible.filter(v=>v.via==='KidVideo.org')} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
           <VideoSection title="Instagram reels" videos={accessible.filter(v=>v.source==='instagram')} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
           <VideoSection title="Added by your parent" videos={accessible.filter(v=>v.custom&&v.source!=='instagram')} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
-          <VideoSection title="Fun & entertainment" videos={[videos[11],videos[10],videos[20],videos[23],videos[12]]} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
+          <VideoSection title="Fun & entertainment" videos={accessible.filter(v=>v.homeRows?.includes('fun'))} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite}/>
           <section className="explore-section"><div className="section-heading"><div><p className="eyebrow">Find something new</p><h2>Explore categories</h2></div></div><div className="category-grid">{[['Science',FlaskConical,'#AEE8FF'],['Mathematics',Calculator,'#FFE7A3'],['Animals',PawPrint,'#BDF2CF'],['Space',Telescope,'#D9C8FF'],['Reading',BookOpen,'#FFD1CC'],['Sports',Trophy,'#C8E9FF']].filter(([name])=>allowedCategories.includes(name as string)).map(([name,Icon,color])=>{const I=Icon as typeof FlaskConical;return <button key={name as string} onClick={()=>{setActiveNav('Explore');setActiveCategory(name as string);setSearch('')}} style={{background:color as string}}><I/><span>{name as string}</span></button>})}</div></section>
         </>}
       </>}
@@ -433,7 +370,9 @@ function WatchView({device,video,selectVideo,onBack,favorite,toggleFavorite}:{de
   const limitSeconds=(shared.parentMinutes+shared.bonusMinutes)*60
   const timeUp=shared.watchedToday>=limitSeconds
   const {playback,addWatchTime,setPlayback}=shared
-  const isReel=video.source==='instagram'
+  const source=sourceOf(video)
+  const isReel=source!=='youtube' // other platforms' players cannot report play/pause to us
+  const isVertical=VERTICAL_SOURCES.includes(source)
   useEffect(()=>{
     // Instagram's player cannot report play/pause, so a reel counts while it is on screen.
     if((!isReel&&playback!=='playing')||timeUp) return
@@ -459,10 +398,10 @@ function WatchView({device,video,selectVideo,onBack,favorite,toggleFavorite}:{de
   const backHome=()=>{shared.setSelected(null);shared.setActiveNav('Home');shared.setActiveCategory('All');shared.setSearch('');shared.setCompleted(false);shared.setPlayback('paused');onBack()}
   const explore=()=>{shared.setSelected(null);shared.setActiveNav('Explore');shared.setActiveCategory(video.category);shared.setSearch('');shared.setCompleted(false);shared.setPlayback('paused');onBack()}
 
-  return <div className={`watch-shell ${device}`}><header className="watch-top"><button className="icon-btn" onClick={onBack}><ChevronLeft/></button><Logo/><div className="watch-actions"><button className={favorite?'liked':''} onClick={toggleFavorite}><Heart fill={favorite?'currentColor':'none'}/></button><button onClick={()=>{shared.setSelected(null);shared.setActiveNav('Explore');shared.setActiveCategory('All');shared.setSearch('')}}><Search/></button><button className="avatar" onClick={()=>{shared.setSelected(null);shared.setActiveNav('Favorites')}}>A</button></div></header><main className="watch-content"><section className="watch-main"><div className={`player${isReel?' reel':''}`}>{timeUp?null:isReel?<iframe key={video.id} src={`https://www.instagram.com/reel/${igCode(video)}/embed/`} title={video.title} allow="autoplay; clipboard-write; encrypted-media; picture-in-picture" allowFullScreen/>:<iframe src={`https://www.youtube.com/embed/${video.id}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1&iv_load_policy=3&playsinline=1&fs=1`} title={video.title} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen onLoad={e=>hello(e.currentTarget)}/>}
+  return <div className={`watch-shell ${device}`}><header className="watch-top"><button className="icon-btn" onClick={onBack}><ChevronLeft/></button><Logo/><div className="watch-actions"><button className={favorite?'liked':''} onClick={toggleFavorite}><Heart fill={favorite?'currentColor':'none'}/></button><button onClick={()=>{shared.setSelected(null);shared.setActiveNav('Explore');shared.setActiveCategory('All');shared.setSearch('')}}><Search/></button><button className="avatar" onClick={()=>{shared.setSelected(null);shared.setActiveNav('Favorites')}}>A</button></div></header><main className="watch-content"><section className="watch-main"><div className={`player${isVertical?' reel':''}`}>{timeUp?null:isReel?<iframe key={video.id} src={playerUrl(source,externalIdOf(video))} title={video.title} allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowFullScreen/>:<iframe src={`https://www.youtube.com/embed/${video.id}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1&iv_load_policy=3&playsinline=1&fs=1`} title={video.title} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen onLoad={e=>hello(e.currentTarget)}/>}
     {timeUp&&<div className="completion-screen time-up"><div className="completion-badge">☾</div><p className="completion-kicker">TIME FOR A BREAK</p><h1>That's all the watching for today!</h1><p>You watched {Math.floor(shared.watchedToday/60)} minutes. Go play, read or stretch, and come back tomorrow.</p><div className="completion-actions"><button onClick={backHome}><Home/><span>Back to home</span></button></div></div>}
     {!timeUp&&shared.completed&&<div className="completion-screen"><div className="confetti c1"></div><div className="confetti c2"></div><div className="confetti c3"></div><div className="completion-badge">★</div><p className="completion-kicker">YOU DID IT!</p><h1>Great job! You finished watching!</h1><p>That was an amazing adventure. What do you want to explore next?</p><div className="completion-actions"><button onClick={replay}>↻ <span>Watch again</span></button><button onClick={backHome}><Home/><span>Back to home</span></button><button onClick={explore}><Compass/><span>Explore more</span></button></div><div className="completion-videos">{curated.slice(0,3).map(v=><button key={v.id} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><span>{v.title}</span></button>)}</div></div>}
-  </div><div className="watch-title-row"><div><span className="age-pill">{video.age} years</span><h1>{video.title}</h1><p>{video.channel}</p></div><div className="watch-buttons"><button className={favorite?'liked':''} onClick={toggleFavorite}><Heart fill={favorite?'currentColor':'none'}/><span>Favorite</span></button><button onClick={()=>document.querySelector<HTMLIFrameElement>(`.watch-shell.${device} .player iframe`)?.requestFullscreen()}><Maximize2/><span>Fullscreen</span></button></div></div><div className="description"><p>{video.description}</p><div><span>{video.category}</span><span>Age {video.age}</span><span>{isReel?'Instagram':video.via?`YouTube · via ${video.via}`:'YouTube'}</span></div></div><div className="next-controls"><button onClick={()=>move(-1)}><ChevronLeft/> Previous</button><button onClick={()=>move(1)}>Next <ChevronRight/></button></div></section><aside className="related"><h2>Explore next</h2>{curated.map(v=><button className="related-card" key={v.id} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><div><h3>{v.title}</h3><p>{v.channel}</p><span>{v.duration}</span></div></button>)}</aside></main></div>
+  </div><div className="watch-title-row"><div><span className="age-pill">{video.age} years</span><h1>{video.title}</h1><p>{video.channel}</p></div><div className="watch-buttons"><button className={favorite?'liked':''} onClick={toggleFavorite}><Heart fill={favorite?'currentColor':'none'}/><span>Favorite</span></button><button onClick={()=>document.querySelector<HTMLIFrameElement>(`.watch-shell.${device} .player iframe`)?.requestFullscreen()}><Maximize2/><span>Fullscreen</span></button></div></div><div className="description"><p>{video.description}</p><div><span>{video.category}</span><span>Age {video.age}</span><span>{SOURCE_LABELS[source]}{video.via?` · via ${video.via}`:''}</span></div></div><div className="next-controls"><button onClick={()=>move(-1)}><ChevronLeft/> Previous</button><button onClick={()=>move(1)}>Next <ChevronRight/></button></div></section><aside className="related"><h2>Explore next</h2>{curated.map(v=><button className="related-card" key={v.id} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><div><h3>{v.title}</h3><p>{v.channel}</p><span>{v.duration}</span></div></button>)}</aside></main></div>
 }
 
 function ParentZone({onClose,device}:{onClose:()=>void;device:'desktop'|'tablet'|'mobile'}){
@@ -474,25 +413,26 @@ function ParentZone({onClose,device}:{onClose:()=>void;device:'desktop'|'tablet'
   const closeParent=()=>onClose()
   const [link,setLink]=useState('')
   const [newTitle,setNewTitle]=useState('')
-  const [newCategory,setNewCategory]=useState(categories[0])
+  const [newCategory,setNewCategory]=useState(shared.categories[0]??'Educational')
   const [newAge,setNewAge]=useState<Age>('6-8')
   const [addMessage,setAddMessage]=useState('')
   const addVideo=()=>{
     const parsed=parseVideoLink(link)
-    if(!parsed){setAddMessage('Paste a YouTube link or an Instagram reel link.');return}
-    const id=parsed.source==='instagram'?`ig-${parsed.key}`:parsed.key
-    if(shared.videos.some(v=>v.id===id)){setAddMessage('That video is already in KIDSTube.');return}
-    const title=newTitle.trim()||(parsed.source==='instagram'?'Instagram reel':'YouTube video')
-    shared.addCustomVideo({id,title,channel:parsed.source==='instagram'?'Instagram':'YouTube',duration:parsed.source==='instagram'?'Reel':'',category:newCategory,age:newAge,thumbnail:parsed.source==='youtube'?yt(parsed.key):'',description:`Added by a parent from ${parsed.source==='instagram'?'Instagram':'YouTube'}.`,source:parsed.source,custom:true})
+    if(!parsed){setAddMessage('Paste a link from YouTube, Instagram, TikTok, Vimeo or Dailymotion.');return}
+    const id=appId(parsed.source,parsed.externalId)
+    if(shared.videos.some(v=>v.id===id)||shared.shorts.some(v=>v.id===id)){setAddMessage('That video is already in KIDSTube.');return}
+    const label=SOURCE_LABELS[parsed.source]
+    const title=newTitle.trim()||`${label} video`
+    shared.addCustomVideo({id,externalId:parsed.externalId,title,channel:label,duration:VERTICAL_SOURCES.includes(parsed.source)?'Reel':'',category:newCategory,age:newAge,thumbnail:thumbnailUrl(parsed.source,parsed.externalId,'video'),description:`Added by a parent from ${label}.`,source:parsed.source,custom:true})
     setLink('');setNewTitle('');setAddMessage(`Added “${title}”.`)
   }
-  const managed:Video[]=[...shared.videos,...shared.shorts.map(v=>({...v,duration:'Short',thumbnail:shortThumb(v.id),description:'',via:'YouTube Shorts'}))]
+  const managed:Video[]=[...shared.videos,...shared.shorts.map(v=>({...v,duration:'Short',thumbnail:v.source==='youtube'?shortThumb(v.externalId):v.thumbnail,description:'',via:`${SOURCE_LABELS[v.source]} short`}))]
   const filteredManaged=managed.filter(v=>(videoCategory==='All'||v.category===videoCategory)&&v.title.toLowerCase().includes(videoSearch.toLowerCase()))
 
   return <div className="modal-backdrop" onClick={closeParent}><section className={`parent-modal ${device}`} onClick={e=>e.stopPropagation()}><header><div><ShieldCheck/><div><p>PARENT CONTROLS</p><h2>Parent Zone</h2></div></div><button onClick={closeParent}><X/></button></header><div className="parent-tabs">{[['overview','Overview'],['categories','Categories'],['videos','Approved videos'],['preferences','Preferences']].map(([id,label])=><button key={id} className={tab===id?'active':''} onClick={()=>setTab(id as any)}>{label}</button>)}</div>
   {tab==='overview'&&<div className="parent-scroll"><div className="parent-section lock-section"><div><ShieldCheck/><div><h3>Kids Lock Mode</h3><p>Keep the child inside approved content.</p></div></div><button className={`toggle ${shared.kidsLock?'on':''}`} onClick={()=>shared.setKidsLock(!shared.kidsLock)}><span/></button></div>{shared.kidsLock&&<div className="safe-lock-preview">You're in Safe Kids Mode!</div>}<div className="parent-section"><h3>Age restrictions</h3><div className="age-options">{(['All','3-5','6-8','9-12'] as const).map(a=><button key={a} className={shared.ageRestriction===a?'active':''} onClick={()=>shared.setAgeRestriction(a)}>{a==='All'?'All ages':a}</button>)}</div></div><div className="parent-section"><h3>Daily screen time</h3><div className="range-row"><span>{minutes} min</span><input type="range" min="15" max="180" step="15" value={minutes} onChange={e=>setMinutes(Number(e.target.value))}/></div><p className="section-help">Watched today: {Math.floor(shared.watchedToday/60)} min{shared.bonusMinutes?` (+${shared.bonusMinutes} min added)`:""}. When the limit is reached, KIDSTube shows a break screen.</p><button className="add-time" onClick={()=>shared.addBonusMinutes(15)}>+15 min today</button></div></div>}
-  {tab==='categories'&&<div className="parent-scroll"><div className="parent-section"><h3>Manage Allowed Categories</h3><p className="section-help">Choose exactly what appears in the child interface.</p><div className="category-switches">{categories.map(category=><label key={category}><span>{category}</span><input type="checkbox" checked={shared.allowedCategories.includes(category)} onChange={()=>shared.toggleAllowedCategory(category)}/><i/></label>)}</div></div></div>}
-  {tab==='videos'&&<div className="parent-scroll"><div className="manage-videos"><div className="add-video"><h3>Add a video</h3><p className="section-help">Paste a YouTube link or an Instagram reel link. Only public videos that allow embedding will play.</p><input value={link} onChange={e=>{setLink(e.target.value);setAddMessage('')}} placeholder="https://www.instagram.com/reel/… or https://youtu.be/…"/><input value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="Title (what your child will see)"/><div className="add-video-row"><select value={newCategory} onChange={e=>setNewCategory(e.target.value)}>{categories.map(c=><option key={c}>{c}</option>)}</select><select value={newAge} onChange={e=>setNewAge(e.target.value as Age)}>{(['3-5','6-8','9-12'] as const).map(a=><option key={a} value={a}>Age {a}</option>)}</select><button onClick={addVideo}>Add video</button></div>{addMessage&&<p className="add-message">{addMessage}</p>}</div><h3>Manage Approved Videos</h3><div className="manage-filters"><div className="manage-search"><Search/><input value={videoSearch} onChange={e=>setVideoSearch(e.target.value)} placeholder="Search video titles"/></div><select value={videoCategory} onChange={e=>setVideoCategory(e.target.value)}><option>All</option>{categories.map(c=><option key={c}>{c}</option>)}</select></div><div className="approved-list">{filteredManaged.map(video=><div className="approved-row" key={video.id}><Thumbnail video={video}/><div><strong>{video.title}</strong><span>{video.category} · Age {video.age} · {video.source==='instagram'?'Instagram':video.via??'YouTube'}</span>{video.custom&&<button className="remove-video" onClick={()=>shared.removeCustomVideo(video.id)}>Remove</button>}</div><button className={shared.approvedVideos.includes(video.id)?'approved':'blocked'} onClick={()=>shared.toggleApprovedVideo(video.id)}>{shared.approvedVideos.includes(video.id)?'Approved':'Blocked'}</button></div>)}</div></div></div>}
+  {tab==='categories'&&<div className="parent-scroll"><div className="parent-section"><h3>Manage Allowed Categories</h3><p className="section-help">Choose exactly what appears in the child interface.</p><div className="category-switches">{shared.categories.map(category=><label key={category}><span>{category}</span><input type="checkbox" checked={shared.allowedCategories.includes(category)} onChange={()=>shared.toggleAllowedCategory(category)}/><i/></label>)}</div></div></div>}
+  {tab==='videos'&&<div className="parent-scroll"><div className="manage-videos"><div className="add-video"><h3>Add a video</h3><p className="section-help">Paste a link from YouTube, Instagram, TikTok, Vimeo or Dailymotion. Only public videos that allow embedding will play.</p><input value={link} onChange={e=>{setLink(e.target.value);setAddMessage('')}} placeholder="https://www.instagram.com/reel/… or https://youtu.be/…"/><input value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="Title (what your child will see)"/><div className="add-video-row"><select value={newCategory} onChange={e=>setNewCategory(e.target.value)}>{shared.categories.map(c=><option key={c}>{c}</option>)}</select><select value={newAge} onChange={e=>setNewAge(e.target.value as Age)}>{(['3-5','6-8','9-12'] as const).map(a=><option key={a} value={a}>Age {a}</option>)}</select><button onClick={addVideo}>Add video</button></div>{addMessage&&<p className="add-message">{addMessage}</p>}</div><h3>Manage Approved Videos</h3><div className="manage-filters"><div className="manage-search"><Search/><input value={videoSearch} onChange={e=>setVideoSearch(e.target.value)} placeholder="Search video titles"/></div><select value={videoCategory} onChange={e=>setVideoCategory(e.target.value)}><option>All</option>{shared.categories.map(c=><option key={c}>{c}</option>)}</select></div><div className="approved-list">{filteredManaged.map(video=><div className="approved-row" key={video.id}><Thumbnail video={video}/><div><strong>{video.title}</strong><span>{video.category} · Age {video.age} · {video.source==='instagram'?'Instagram':video.via??'YouTube'}</span>{video.custom&&<button className="remove-video" onClick={()=>shared.removeCustomVideo(video.id)}>Remove</button>}</div><button className={shared.approvedVideos.includes(video.id)?'approved':'blocked'} onClick={()=>shared.toggleApprovedVideo(video.id)}>{shared.approvedVideos.includes(video.id)?'Approved':'Blocked'}</button></div>)}</div></div></div>}
   {tab==='preferences'&&<div className="parent-scroll"><div className="parent-section"><h3>Search Permissions</h3><div className="permission-row"><span>Allow child search</span><button className={`toggle ${shared.searchAllowed?'on':''}`} onClick={()=>shared.setSearchAllowed(!shared.searchAllowed)}><span/></button></div></div><p className="parent-note">Settings are saved on this device and apply straight away.</p></div>}
   <button className="save-parent" onClick={closeParent}>Save settings</button></section></div>
 }
@@ -509,6 +449,20 @@ const today=()=>new Date().toLocaleDateString('en-CA')
 const deviceFor=(width:number):'desktop'|'tablet'|'mobile'=>width>=1100?'desktop':width>=700?'tablet':'mobile'
 
 export default function App(){
+  const [catalog,setCatalog]=useState<AppCatalog>(()=>{
+    try{const cached=localStorage.getItem('kidstube:catalog');if(cached) return JSON.parse(cached) as AppCatalog}catch{/* ignore */}
+    return OFFLINE_CATALOG
+  })
+  useEffect(()=>{
+    let cancelled=false
+    fetch('/api/catalog').then(r=>r.ok?r.json() as Promise<Catalog>:Promise.reject(new Error(String(r.status)))).then(data=>{
+      if(cancelled) return
+      const next=toAppCatalog(data)
+      setCatalog(next)
+      try{localStorage.setItem('kidstube:catalog',JSON.stringify(next))}catch{/* storage full */}
+    }).catch(()=>{/* offline or no API: keep the cached/bundled catalog */})
+    return ()=>{cancelled=true}
+  },[])
   const [selected,setSelected]=useState<Video|null>(null)
   const [favorites,setFavorites]=usePersistent<string[]>('favorites',[])
   const [history,setHistory]=usePersistent<string[]>('history',[])
@@ -523,12 +477,13 @@ export default function App(){
   const [parentAge,setParentAge]=usePersistent('parentAge','Curious Learners')
   const [parentMinutes,setParentMinutes]=usePersistent('parentMinutes',60)
   const [kidsLock,setKidsLock]=usePersistent('kidsLock',false)
-  const [allowedCategories,setAllowedCategories]=usePersistent<string[]>('allowedCategories',categories)
+  const [blockedCategories,setBlockedCategories]=usePersistent<string[]>('blockedCategories',[])
+  const allowedCategories=useMemo(()=>catalog.categories.filter(c=>!blockedCategories.includes(c)),[catalog.categories,blockedCategories])
   const [customVideos,setCustomVideos]=usePersistent<Video[]>('customVideos',[])
-  const allVideos=useMemo(()=>[...videos,...customVideos],[customVideos])
+  const allVideos=useMemo(()=>[...catalog.videos,...customVideos],[catalog.videos,customVideos])
   // Store what the parent blocked, so videos added later are approved by default.
   const [blockedVideos,setBlockedVideos]=usePersistent<string[]>('blockedVideos',[])
-  const approvedVideos=useMemo(()=>[...allVideos,...shortsList].filter(v=>!blockedVideos.includes(v.id)).map(v=>v.id),[allVideos,blockedVideos])
+  const approvedVideos=useMemo(()=>[...allVideos,...catalog.shorts].filter(v=>!blockedVideos.includes(v.id)).map(v=>v.id),[allVideos,catalog.shorts,blockedVideos])
   const addCustomVideo=(video:Video)=>setCustomVideos(prev=>[video,...prev])
   const removeCustomVideo=(id:string)=>{setCustomVideos(prev=>prev.filter(v=>v.id!==id));setBlockedVideos(prev=>prev.filter(v=>v!==id))}
   const [searchAllowed,setSearchAllowed]=usePersistent('searchAllowed',true)
@@ -545,9 +500,9 @@ export default function App(){
   const addBonusMinutes=useCallback((minutes:number)=>setScreenTime(prev=>prev.day===today()?{...prev,bonus:prev.bonus+minutes}:{day:today(),seconds:0,bonus:minutes}),[setScreenTime])
   const toggleFavorite=(id:string)=>setFavorites(prev=>prev.includes(id)?prev.filter(x=>x!==id):[...prev,id])
   const addHistory=(id:string)=>setHistory(prev=>[id,...prev.filter(x=>x!==id)].slice(0,12))
-  const toggleAllowedCategory=(category:string)=>setAllowedCategories(prev=>prev.includes(category)?prev.filter(c=>c!==category):[...prev,category])
+  const toggleAllowedCategory=(category:string)=>setBlockedCategories(prev=>prev.includes(category)?prev.filter(c=>c!==category):[...prev,category])
   const toggleApprovedVideo=(id:string)=>setBlockedVideos(prev=>prev.includes(id)?prev.filter(v=>v!==id):[...prev,id])
-  const value:SharedState={videos:allVideos,shorts:shortsList,addCustomVideo,removeCustomVideo,selected,setSelected,activeNav,setActiveNav,activeCategory,setActiveCategory,age,setAge,search,setSearch,favorites,toggleFavorite,history,addHistory,parentZone,setParentZone,playback,setPlayback,playbackPosition,setPlaybackPosition,completed,setCompleted,parentAge,setParentAge,parentMinutes,setParentMinutes,kidsLock,setKidsLock,allowedCategories,toggleAllowedCategory,approvedVideos,toggleApprovedVideo,searchAllowed,setSearchAllowed,ageRestriction,setAgeRestriction,watchedToday:todayTime.seconds,addWatchTime,bonusMinutes:todayTime.bonus,addBonusMinutes}
+  const value:SharedState={videos:allVideos,shorts:catalog.shorts,categories:catalog.categories,addCustomVideo,removeCustomVideo,selected,setSelected,activeNav,setActiveNav,activeCategory,setActiveCategory,age,setAge,search,setSearch,favorites,toggleFavorite,history,addHistory,parentZone,setParentZone,playback,setPlayback,playbackPosition,setPlaybackPosition,completed,setCompleted,parentAge,setParentAge,parentMinutes,setParentMinutes,kidsLock,setKidsLock,allowedCategories,toggleAllowedCategory,approvedVideos,toggleApprovedVideo,searchAllowed,setSearchAllowed,ageRestriction,setAgeRestriction,watchedToday:todayTime.seconds,addWatchTime,bonusMinutes:todayTime.bonus,addBonusMinutes}
   useEffect(()=>{
     if(selected&&( !approvedVideos.includes(selected.id) || !allowedCategories.includes(selected.category) || (ageRestriction!=='All'&&selected.age!==ageRestriction))){
       setSelected(null);setCompleted(false);setPlayback('paused')
