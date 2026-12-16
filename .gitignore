@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local secrets and the local development database
+.env
+.env.*
+!.env.example
+.data
