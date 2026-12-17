@@ -297,3 +297,6 @@ body{background:var(--kt-surface);color:var(--kt-text)}
 .watch-shell.mobile .watch-main .player.reel{height:62vh;max-width:none}
 .watch-shell .related{padding-top:24px}
 .watch-shell.mobile .related{padding-top:0}
+
+/* Category buttons stay at the top while the page scrolls */
+.main-content .category-row{position:sticky;top:-10px;z-index:15;background:var(--kt-bg);box-shadow:0 6px 10px -8px rgba(32,36,58,.18)}
