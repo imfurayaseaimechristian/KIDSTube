@@ -134,7 +134,30 @@ export function playerUrl(source: Source, externalId: string): string {
 
 // ---------- Seed data ----------
 
-export const SEED_CATEGORIES = ['Educational','Mathematics','Science','English','Reading','Animals','Nature','Space','History','Geography','Cartoons','Funny','Music','Nursery Rhymes','Bedtime','Fairy Tales','Drawing','Arts & Crafts','DIY','Cooking','Sports','Dance','Technology','Wellbeing']
+/**
+ * Categories are combined into bigger sections, one step after another: in each step,
+ * section → the categories it takes in. Seed data still names the original subject and is
+ * filed under the section it ends up in. Add a step to combine more (and a seed batch on
+ * the server so existing databases follow).
+ */
+export const CATEGORY_MERGES: Record<string, string[]>[] = [
+  {
+    Education: ['Educational', 'Mathematics', 'Science', 'English', 'Reading', 'History', 'Geography', 'Space', 'Technology'],
+    'Animals & Nature': ['Animals', 'Nature'],
+    'Music & Dance': ['Music', 'Nursery Rhymes', 'Dance'],
+    Stories: ['Fairy Tales', 'Bedtime'],
+    'Fun & Cartoons': ['Cartoons', 'Funny'],
+    'Arts & Crafts': ['Arts & Crafts', 'Drawing', 'DIY', 'Cooking'],
+    'Sports & Health': ['Sports', 'Wellbeing'],
+  },
+  { 'Fun & Crafts': ['Fun & Cartoons', 'Arts & Crafts'] },
+]
+const STEP_MAPS = CATEGORY_MERGES.map((step) => Object.fromEntries(Object.entries(step).flatMap(([section, names]) => names.map((n) => [n, section]))) as Record<string, string>)
+/** Where a category goes in one step (other names stay as they are). */
+export const mergedInStep = (step: number, name: string) => STEP_MAPS[step]?.[name] ?? name
+/** The section a category ends up in after every step. */
+export const mergedCategory = (name: string) => STEP_MAPS.reduce((n, map) => map[n] ?? n, name)
+export const SEED_CATEGORIES = [...new Set(Object.keys(CATEGORY_MERGES[0]).map(mergedCategory))]
 
 type SeedVideo = { id: string; title: string; channel: string; duration?: string; category: string; age: Age; description?: string; homeRows?: HomeRow[] }
 
@@ -265,7 +288,7 @@ export function otherPlatformItems(): CatalogItem[] {
     title: v.title,
     channel: v.channel,
     duration: v.duration ?? '',
-    category: v.category,
+    category: mergedCategory(v.category),
     age: v.age,
     description: v.description ?? '',
     via: null,
@@ -287,7 +310,7 @@ function toItem(v: SeedVideo, kind: Kind, index: number, via: string | null): Ca
     title: v.title,
     channel: v.channel,
     duration: v.duration ?? '',
-    category: v.category,
+    category: mergedCategory(v.category),
     age: v.age,
     description: v.description ?? '',
     via,

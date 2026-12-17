@@ -357,6 +357,26 @@ admin.patch('/categories/:name', async (c) => {
   return c.json({ name })
 })
 
+/** Combines a category into another: its videos move over and it is removed. Body: { into }. */
+admin.post('/categories/:name/merge', async (c) => {
+  const me = await requireAdmin(c)
+  const db = c.get('db')
+  const name = c.req.param('name')
+  const input = await body(c)
+  const into = str(input.into, 60)
+  if (!into || into === name) fail(400, 'Choose another category to combine it with.')
+  const found = await db.query<{ name: string }>('select name from categories where name = any($1)', [[name, into]])
+  if (!found.some((r) => r.name === name)) fail(404, 'Category not found.')
+  if (!found.some((r) => r.name === into)) fail(400, 'Choose an existing category.')
+  let moved = 0
+  await db.transaction(async (tx) => {
+    moved = (await tx.query('update videos set category = $1 where category = $2 returning id', [into, name])).length
+    await tx.query('delete from categories where name = $1', [name])
+  })
+  await audit(db, me.email, 'category.merge', into, { from: name, moved })
+  return c.json({ into, moved })
+})
+
 /** Body: { names: [...] } in the new order. */
 admin.post('/categories/order', async (c) => {
   const me = await requireAdmin(c)

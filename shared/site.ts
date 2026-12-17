@@ -139,21 +139,18 @@ export const DEFAULT_SITE: SiteSettings = {
     section('instagram', 'videos', 'Instagram reels', 'Made for curious minds', { by: 'source', value: 'instagram' }),
     section('parent', 'videos', 'Added by your parent', 'Made for curious minds', { by: 'parent', value: '' }),
     section('fun', 'videos', 'Fun & entertainment', 'Made for curious minds', { by: 'homeRow', value: 'fun' }),
-    section('categories', 'categories', 'Explore categories', 'Find something new', undefined, 6),
+    section('categories', 'categories', 'Explore categories', 'Find something new', undefined, 8),
   ],
   nav: [
     nav('home', 'Home', 'Home', 'home'),
     nav('shorts', 'Shorts', 'Clapperboard', 'shorts'),
     nav('explore', 'Explore', 'Compass', 'explore'),
-    nav('educational', 'Educational', 'BookOpen', 'category:Educational'),
-    nav('entertainment', 'Entertainment', 'Sparkles', 'category:Funny'),
-    nav('music', 'Music', 'Music2', 'category:Music'),
-    nav('cartoons', 'Cartoons', 'Dices', 'category:Cartoons'),
-    nav('science', 'Science', 'Microscope', 'category:Science'),
-    nav('stories', 'Stories', 'Moon', 'category:Fairy Tales'),
-    nav('arts', 'Arts & Crafts', 'Palette', 'category:Arts & Crafts'),
-    nav('animals', 'Animals', 'PawPrint', 'category:Animals'),
-    nav('sports', 'Sports', 'Trophy', 'category:Sports'),
+    nav('educational', 'Education', 'GraduationCap', 'category:Education'),
+    nav('entertainment', 'Fun & Crafts', 'Sparkles', 'category:Fun & Crafts'),
+    nav('music', 'Music & Dance', 'Music2', 'category:Music & Dance'),
+    nav('stories', 'Stories', 'Moon', 'category:Stories'),
+    nav('animals', 'Animals & Nature', 'PawPrint', 'category:Animals & Nature'),
+    nav('sports', 'Sports & Health', 'Trophy', 'category:Sports & Health'),
     nav('favorites', 'Favorites', 'Heart', 'favorites'),
     nav('history', 'Watch History', 'History', 'history'),
   ],
@@ -293,6 +290,15 @@ export function normalizeSite(input: unknown): SiteSettings {
 /** Category look, managed in the CMS's Categories page. */
 export type CategoryInfo = { name: string; icon: IconName; color: string; featured: boolean }
 export const CATEGORY_STYLE_DEFAULTS: Record<string, { icon: IconName; color: string }> = {
+  // the combined sections
+  Education: { icon: 'GraduationCap', color: '#e4dcff' },
+  'Animals & Nature': { icon: 'PawPrint', color: '#bdf2cf' },
+  'Music & Dance': { icon: 'Music2', color: '#ffd9ec' },
+  Stories: { icon: 'Moon', color: '#e9dcff' },
+  'Fun & Cartoons': { icon: 'Smile', color: '#fff0a8' },
+  'Fun & Crafts': { icon: 'Sparkles', color: '#ffe6c4' },
+  'Sports & Health': { icon: 'Trophy', color: '#c8e9ff' },
+  // single subjects (older databases, or new ones made in the CMS)
   Science: { icon: 'FlaskConical', color: '#aee8ff' },
   Mathematics: { icon: 'Calculator', color: '#ffe7a3' },
   Animals: { icon: 'PawPrint', color: '#bdf2cf' },
@@ -319,4 +325,4 @@ export const CATEGORY_STYLE_DEFAULTS: Record<string, { icon: IconName; color: st
   Wellbeing: { icon: 'HeartPulse', color: '#d4f3ef' },
 }
 /** Shown as tiles on the home and Explore pages at first. */
-export const FEATURED_CATEGORY_DEFAULTS = ['Science', 'Mathematics', 'Animals', 'Space', 'Reading', 'Sports', 'Music', 'Arts & Crafts', 'Technology']
+export const FEATURED_CATEGORY_DEFAULTS = ['Education', 'Animals & Nature', 'Music & Dance', 'Stories', 'Fun & Crafts', 'Sports & Health']

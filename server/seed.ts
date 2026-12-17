@@ -1,4 +1,4 @@
-import { SEED_CATALOG, otherPlatformItems, type CatalogItem } from '../shared/catalog.js'
+import { CATEGORY_MERGES, SEED_CATALOG, mergedInStep, otherPlatformItems, type CatalogItem } from '../shared/catalog.js'
 import { CATEGORY_STYLE_DEFAULTS, FEATURED_CATEGORY_DEFAULTS } from '../shared/site.js'
 import type { Db } from './db.js'
 import { hashSecret, newId, verifySecret } from './security.js'
@@ -10,6 +10,49 @@ async function insertItems(db: Db, items: CatalogItem[]) {
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) on conflict do nothing`,
       [v.id, v.kind, v.source, v.externalId, v.url, v.title, v.channel, v.duration, v.category, v.age, v.description, v.via, v.homeRows, v.status, v.sortOrder, v.thumbnail || null],
     )
+}
+
+/**
+ * One step of CATEGORY_MERGES on an existing database: videos move to their section, the
+ * old categories are removed, and menu links and home rows saved in Site design follow.
+ * A section takes the place of the first of its categories in the order.
+ */
+async function combineCategories(db: Db, step: number) {
+  const rows = await db.query<{ name: string; sort_order: number }>('select name, sort_order from categories')
+  const order = new Map(rows.map((r) => [r.name, r.sort_order]))
+  for (const [section, names] of Object.entries(CATEGORY_MERGES[step])) {
+    const merging = names.filter((n) => n !== section && order.has(n))
+    if (!merging.length) continue
+    const position = Math.min(...[section, ...merging].filter((n) => order.has(n)).map((n) => order.get(n)!))
+    const style = CATEGORY_STYLE_DEFAULTS[section]
+    await db.query(
+      `insert into categories (name, sort_order, icon, color, featured) values ($1, $2, $3, $4, true)
+       on conflict (name) do update set sort_order = excluded.sort_order, featured = true,
+         icon = coalesce(categories.icon, excluded.icon), color = coalesce(categories.color, excluded.color)`,
+      [section, position, style?.icon ?? null, style?.color ?? null],
+    )
+    await db.query('update videos set category = $1 where category = any($2)', [section, merging])
+    await db.query('delete from categories where name = any($1)', [merging])
+  }
+  const [row] = await db.query<{ value: Record<string, unknown> }>(`select value from site_settings where id = 'site'`)
+  if (!row) return
+  const site = typeof row.value === 'string' ? JSON.parse(row.value) : row.value
+  const seen = new Set<string>()
+  if (Array.isArray(site.nav))
+    site.nav = site.nav.filter((item: { target?: string; label?: string }) => {
+      if (typeof item?.target !== 'string' || !item.target.startsWith('category:')) return true
+      const name = item.target.slice(9)
+      item.target = `category:${mergedInStep(step, name)}`
+      if (item.label === name) item.label = mergedInStep(step, name)
+      // two links now going to the same section: keep the first
+      if (seen.has(item.target)) return false
+      seen.add(item.target)
+      return true
+    })
+  if (Array.isArray(site.home))
+    for (const section of site.home)
+      if (section?.filter?.by === 'category' && typeof section.filter.value === 'string') section.filter.value = mergedInStep(step, section.filter.value)
+  await db.query(`update site_settings set value = $1::jsonb where id = 'site'`, [JSON.stringify(site)])
 }
 
 /**
@@ -36,6 +79,10 @@ const BATCHES: { name: string; apply: (db: Db) => Promise<void> }[] = [
         ])
     },
   },
+  // Small subjects combined into bigger sections (Mathematics, Science, English… → Education).
+  { name: 'v4-merge-categories', apply: (db) => combineCategories(db, 0) },
+  // Fun & Cartoons and Arts & Crafts → Fun & Crafts
+  { name: 'v5-fun-and-crafts', apply: (db) => combineCategories(db, 1) },
 ]
 
 export async function seedDatabase(db: Db) {

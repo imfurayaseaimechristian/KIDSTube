@@ -236,3 +236,4 @@ button{font:inherit}
 .cms-picker-body{display:block}
 @media (max-width:1100px){.cms-design{grid-template-columns:1fr}.cms-design-preview{position:static}}
 @media (max-width:700px){.cms-menu-item{grid-template-columns:1fr 1fr}.cms-menu-item .cms-row-actions{grid-column:1/-1}.cms-image-field{flex-direction:column}}
+.cms-merge{height:32px;max-width:150px;border:1px solid #dfe3ec;border-radius:8px;background:#fff;padding:0 6px;font:inherit;font-size:12px;color:inherit}

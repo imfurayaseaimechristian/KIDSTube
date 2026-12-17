@@ -46,16 +46,18 @@ describe('public API', () => {
     assert.match(tiktok.url, /^https:\/\/www\.tiktok\.com\/@\w+\/video\/\d+$/)
     const vimeo = json.videos.find((v: any) => v.source === 'vimeo')
     assert.match(vimeo.thumbnail, /^https:\/\/i\.vimeocdn\.com\//)
-    assert.ok(json.categories.includes('Science'))
+    // small subjects are combined into sections
+    assert.deepEqual(json.categories, ['Education', 'Animals & Nature', 'Music & Dance', 'Stories', 'Fun & Crafts', 'Sports & Health'])
+    assert.equal(json.videos.find((v: any) => v.title === 'Learn to Count from 1 to 100!').category, 'Education')
     const short = json.shorts[0]
     assert.match(short.url, /^https:\/\/www\.youtube\.com\/shorts\//)
     assert.match(short.embedUrl, /^https:\/\/www\.youtube\.com\/embed\//)
   })
 
   test('videos can be filtered and searched', async () => {
-    const science = await call('GET', '/videos?kind=short&category=Science')
+    const science = await call('GET', '/videos?kind=short&category=Education')
     assert.ok(science.json.total > 0)
-    assert.ok(science.json.items.every((v: any) => v.kind === 'short' && v.category === 'Science'))
+    assert.ok(science.json.items.every((v: any) => v.kind === 'short' && v.category === 'Education'))
     const search = await call('GET', '/videos?q=numberblocks')
     assert.ok(search.json.items.length > 0)
     assert.equal((await call('GET', '/videos?age=99')).status, 400)
@@ -67,7 +69,7 @@ describe('CMS API', () => {
     assert.equal((await call('GET', '/admin/videos')).status, 401)
     assert.equal((await call('PUT', '/admin/site', {})).status, 401)
     assert.equal((await call('POST', '/admin/media', { name: 'a', data: 'AAAA' })).status, 401)
-    assert.equal((await call('PATCH', '/admin/categories/Science', { featured: false })).status, 401)
+    assert.equal((await call('PATCH', '/admin/categories/Education', { featured: false })).status, 401)
   })
 
   test('rejects a wrong password, accepts the right one', async () => {
@@ -84,12 +86,12 @@ describe('CMS API', () => {
   })
 
   test('adds an Instagram reel, edits, drafts and deletes it', async () => {
-    const created = await call('POST', '/admin/videos', { url: 'https://www.instagram.com/reel/ABCdef123/?igsh=x', title: 'Fun reel', category: 'Funny', age: '6-8' })
+    const created = await call('POST', '/admin/videos', { url: 'https://www.instagram.com/reel/ABCdef123/?igsh=x', title: 'Fun reel', category: 'Fun & Crafts', age: '6-8' })
     assert.equal(created.status, 201)
     assert.equal(created.json.source, 'instagram')
     assert.equal(created.json.kind, 'short')
     assert.equal(created.json.url, 'https://www.instagram.com/reel/ABCdef123/')
-    const dup = await call('POST', '/admin/videos', { url: 'instagram.com/reel/ABCdef123', title: 'Again', category: 'Funny', age: '6-8' })
+    const dup = await call('POST', '/admin/videos', { url: 'instagram.com/reel/ABCdef123', title: 'Again', category: 'Fun & Crafts', age: '6-8' })
     assert.equal(dup.status, 409)
 
     const id = created.json.id
@@ -106,9 +108,9 @@ describe('CMS API', () => {
   })
 
   test('validates input', async () => {
-    assert.equal((await call('POST', '/admin/videos', { url: 'https://example.com/x', title: 'x', category: 'Funny', age: '6-8' })).status, 400)
+    assert.equal((await call('POST', '/admin/videos', { url: 'https://example.com/x', title: 'x', category: 'Fun & Crafts', age: '6-8' })).status, 400)
     assert.equal((await call('POST', '/admin/videos', { url: 'https://youtu.be/aaaaaaaaaaa', title: 'x', category: 'Nope', age: '6-8' })).status, 400)
-    assert.equal((await call('POST', '/admin/videos', { url: 'https://youtu.be/aaaaaaaaaaa', title: '', category: 'Funny', age: '6-8' })).status, 400)
+    assert.equal((await call('POST', '/admin/videos', { url: 'https://youtu.be/aaaaaaaaaaa', title: '', category: 'Fun & Crafts', age: '6-8' })).status, 400)
   })
 
   test('manages categories, renaming moves videos with it', async () => {
@@ -121,6 +123,19 @@ describe('CMS API', () => {
     assert.equal((await call('GET', `/videos/${v.json.id}`)).json.category, 'Robotics')
     await call('DELETE', `/admin/videos/${v.json.id}`)
     assert.equal((await call('DELETE', '/admin/categories/Robotics')).status, 200)
+  })
+
+  test('combining a category moves its videos and removes it', async () => {
+    assert.equal((await call('POST', '/admin/categories', { name: 'Puppets' })).status, 201)
+    const v = await call('POST', '/admin/videos', { url: 'https://www.youtube.com/watch?v=ccccccccccc', title: 'Puppet show', category: 'Puppets', age: '3-5' })
+    assert.equal((await call('POST', '/admin/categories/Puppets/merge', { into: 'Nope' })).status, 400)
+    assert.equal((await call('POST', '/admin/categories/Puppets/merge', { into: 'Puppets' })).status, 400)
+    const merged = await call('POST', '/admin/categories/Puppets/merge', { into: 'Fun & Crafts' })
+    assert.equal(merged.status, 200)
+    assert.equal(merged.json.moved, 1)
+    assert.equal((await call('GET', `/videos/${v.json.id}`)).json.category, 'Fun & Crafts')
+    assert.ok(!(await call('GET', '/catalog')).json.categories.includes('Puppets'))
+    await call('DELETE', `/admin/videos/${v.json.id}`)
   })
 
   test('dashboard stats and activity', async () => {
@@ -166,16 +181,16 @@ describe('CMS API', () => {
 
   test('category look: icon, colour, tile and order', async () => {
     const info = (await call('GET', '/catalog')).json.categoryInfo
-    assert.equal(info.find((c: any) => c.name === 'Science').icon, 'FlaskConical')
-    assert.equal(info.find((c: any) => c.name === 'Science').featured, true)
-    assert.equal((await call('PATCH', '/admin/categories/Science', { icon: 'Rocket', color: '#123ABC', featured: false })).status, 200)
-    assert.equal((await call('PATCH', '/admin/categories/Science', { icon: 'NotAnIcon' })).status, 400)
-    assert.equal((await call('PATCH', '/admin/categories/Science', { color: 'blue' })).status, 400)
+    assert.equal(info.find((c: any) => c.name === 'Education').icon, 'GraduationCap')
+    assert.equal(info.find((c: any) => c.name === 'Education').featured, true)
+    assert.equal((await call('PATCH', '/admin/categories/Education', { icon: 'Rocket', color: '#123ABC', featured: false })).status, 200)
+    assert.equal((await call('PATCH', '/admin/categories/Education', { icon: 'NotAnIcon' })).status, 400)
+    assert.equal((await call('PATCH', '/admin/categories/Education', { color: 'blue' })).status, 400)
     const names = info.map((c: any) => c.name)
-    assert.equal((await call('POST', '/admin/categories/order', { names: ['Space', ...names.filter((n: string) => n !== 'Space')] })).status, 200)
+    assert.equal((await call('POST', '/admin/categories/order', { names: ['Stories', ...names.filter((n: string) => n !== 'Stories')] })).status, 200)
     const after = (await call('GET', '/catalog')).json
-    assert.equal(after.categories[0], 'Space')
-    const sci = after.categoryInfo.find((c: any) => c.name === 'Science')
+    assert.equal(after.categories[0], 'Stories')
+    const sci = after.categoryInfo.find((c: any) => c.name === 'Education')
     assert.deepEqual([sci.icon, sci.color, sci.featured], ['Rocket', '#123abc', false])
   })
 
