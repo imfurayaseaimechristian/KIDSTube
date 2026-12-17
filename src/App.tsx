@@ -2,10 +2,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import {
   ChevronLeft, ChevronRight, Compass, Heart, History,
   Home, Maximize2, Menu, Play, Search,
-  ShieldCheck, Sparkles, UserRound, X,
+  ShieldCheck, Sparkles, UserRound, X, Lock, Minimize2,
   Telescope, Clapperboard, ChevronUp, ChevronDown, Volume2, VolumeX
 } from 'lucide-react'
-import { SEED_CATALOG, SOURCE_LABELS, VERTICAL_SOURCES, parseVideoLink, playerUrl, thumbnailUrl, type Age, type Catalog, type CatalogItem, type HomeRow, type Source } from '../shared/catalog'
+import { PinPad } from './ScreenLock'
+import { hasParentPin } from './parentPin'
+import { CATEGORY_MERGES, SEED_CATALOG, SOURCE_LABELS, mergedInStep, VERTICAL_SOURCES, parseVideoLink, playerUrl, thumbnailUrl, type Age, type Catalog, type CatalogItem, type HomeRow, type Source } from '../shared/catalog'
 import { CATEGORY_STYLE_DEFAULTS, FEATURED_CATEGORY_DEFAULTS, FONTS, normalizeSite, type CategoryInfo, type HomeSection, type NavTarget, type SiteSettings } from '../shared/site'
 import { ICONS } from './icons'
 
@@ -52,6 +54,9 @@ type SharedState = {
   bonusMinutes:number
   kidsLock:boolean
   setKidsLock:(value:boolean)=>void
+  /** A parent locked the screen on a video: only the parent PIN unlocks it. */
+  screenLocked:boolean
+  setScreenLocked:(value:boolean)=>void
   allowedCategories:string[]
   toggleAllowedCategory:(category:string)=>void
   approvedVideos:string[]
@@ -187,19 +192,55 @@ function YouTubeShortPlayer({short,soundOn,setSoundOn}:{short:Short;soundOn:bool
   </>
 }
 
-function ShortsView({device,startId}:{device:'desktop'|'tablet'|'mobile';startId:string|null}){
+/** The feed again in a different order, without the same short twice in a row across the join. */
+function reshuffle(feed:Short[],round:number,previous:Short|undefined){
+  if(feed.length<2) return feed
+  const list=[...feed]
+  let seed=round*2654435761%4294967296||1
+  const random=()=>{seed=(seed*1664525+1013904223)%4294967296;return seed/4294967296}
+  for(let i=list.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[list[i],list[j]]=[list[j],list[i]]}
+  if(previous&&list[0].id===previous.id) list.push(list.shift()!)
+  return list
+}
+
+/** How long the short plays before the buttons and titles get out of the way. */
+const SHORTS_CALM_AFTER=3000
+
+function ShortsView({device,startId,onCalm}:{device:'desktop'|'tablet'|'mobile';startId:string|null;onCalm?:(calm:boolean)=>void}){
   const shared=useShared()
   const {addWatchTime}=shared
   const allowed=shared.shorts.filter(v=>shared.approvedVideos.includes(v.id)&&shared.allowedCategories.includes(v.category)&&(shared.ageRestriction==='All'||v.age===shared.ageRestriction)&&(shared.age==='All'||v.age===shared.age))
   const allowedKey=allowed.map(v=>v.id).join()
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const feed=useMemo(()=>interleaveByCategory(allowed),[allowedKey])
+  // The feed never ends: when the child gets near the end, the shorts come again in a new order.
+  const [rounds,setRounds]=useState(1)
+  const items=useMemo(()=>{
+    const out:{short:Short;key:string}[]=feed.map(short=>({short,key:short.id}))
+    for(let round=1;round<rounds;round++) for(const short of reshuffle(feed,round,out[out.length-1]?.short)) out.push({short,key:`${short.id}~${round}`})
+    return out
+  },[feed,rounds])
   const [active,setActive]=useState(()=>Math.max(0,feed.findIndex(v=>v.id===startId)))
   const feedRef=useRef<HTMLDivElement>(null)
   const [trayOpen,setTrayOpen]=useState(true)
   // Sound stays as the child left it while scrolling from short to short.
   const [soundOn,setSoundOn]=useState(true)
-  const current=feed[Math.min(active,feed.length-1)]
+  // "Calm": everything on top of the video is hidden. It stays that way while scrolling, until a tap.
+  const [calm,setCalm]=useState(false)
+  const calmTimer=useRef(0)
+  const wake=useCallback(()=>{
+    setCalm(false)
+    window.clearTimeout(calmTimer.current)
+    calmTimer.current=window.setTimeout(()=>setCalm(true),SHORTS_CALM_AFTER)
+  },[])
+  useEffect(()=>{
+    calmTimer.current=window.setTimeout(()=>setCalm(true),SHORTS_CALM_AFTER)
+    return ()=>window.clearTimeout(calmTimer.current)
+  },[])
+  useEffect(()=>{onCalm?.(calm)},[calm,onCalm])
+  useEffect(()=>()=>onCalm?.(false),[onCalm])
+  const jumpTo=useRef<string|null>(null)
+  const current=items[Math.min(active,items.length-1)]?.short
   const timeUp=shared.watchedToday>=(shared.parentMinutes+shared.bonusMinutes)*60
 
   const goTo=useCallback((index:number,smooth=true)=>{
@@ -208,24 +249,40 @@ function ShortsView({device,startId}:{device:'desktop'|'tablet'|'mobile';startId
   },[])
   // open on the short that was tapped
   useEffect(()=>{goTo(Math.max(0,feed.findIndex(v=>v.id===startId)),false)},[startId,feed,goTo])
+  // a related short picked from the tray: play the next copy of it further down the feed
+  const playNext=(id:string)=>{
+    const index=items.findIndex((item,i)=>i>active&&item.short.id===id)
+    if(index>=0) goTo(index,index-active===1)
+    else{jumpTo.current=id;setRounds(r=>r+1)}
+  }
+  useEffect(()=>{
+    if(!jumpTo.current) return
+    const index=items.findIndex((item,i)=>i>active&&item.short.id===jumpTo.current)
+    if(index>=0){jumpTo.current=null;goTo(index,false)}
+  },[items,active,goTo])
   // whichever slide fills most of the screen is the one playing
   useEffect(()=>{
     const root=feedRef.current
     if(!root) return
     const observer=new IntersectionObserver(entries=>{
-      for(const entry of entries) if(entry.isIntersecting&&entry.intersectionRatio>=0.6) setActive(Number((entry.target as HTMLElement).dataset.index))
+      for(const entry of entries) if(entry.isIntersecting&&entry.intersectionRatio>=0.6){
+        const index=Number((entry.target as HTMLElement).dataset.index)
+        setActive(index)
+        // load more shorts before the child reaches the last one
+        if(index>=root.children.length-3) setRounds(r=>r+1)
+      }
     },{root,threshold:[0.6]})
     Array.from(root.children).forEach(child=>observer.observe(child))
     return ()=>observer.disconnect()
-  },[feed])
+  },[items.length])
   useEffect(()=>{
     const onKey=(e:KeyboardEvent)=>{
-      if(e.key==='ArrowDown'){e.preventDefault();goTo(Math.min(active+1,feed.length-1))}
+      if(e.key==='ArrowDown'){e.preventDefault();goTo(Math.min(active+1,items.length-1))}
       if(e.key==='ArrowUp'){e.preventDefault();goTo(Math.max(active-1,0))}
     }
     window.addEventListener('keydown',onKey)
     return ()=>window.removeEventListener('keydown',onKey)
-  },[active,feed.length,goTo])
+  },[active,items.length,goTo])
   // Shorts loop on their own, so time counts while the Shorts screen is open and visible.
   useEffect(()=>{
     if(timeUp) return
@@ -237,23 +294,25 @@ function ShortsView({device,startId}:{device:'desktop'|'tablet'|'mobile';startId
   // Same subject first; if this is the only one, suggest other shorts instead of an empty tray.
   const sameTopic=feed.filter(v=>v.category===current.category&&v.id!==current.id)
   const related=sameTopic.length?sameTopic:feed.filter(v=>v.id!==current.id).slice(0,12)
-  return <div className={`shorts-view ${device}`}>
+  // While the buttons are showing, touching them keeps them up for another 3 seconds.
+  return <div className={`shorts-view ${device}${calm?' calm':''}`} onPointerDown={()=>{if(!calm) wake()}}>
     <div className="shorts-feed" ref={feedRef}>
-      {feed.map((short,index)=><section className="short-slide" key={short.id} data-index={index}>
+      {items.map(({short,key},index)=><section className="short-slide" key={key} data-index={index}>
         <div className="short-frame">
           {index===active&&!timeUp
             ?(short.source==='youtube'?<YouTubeShortPlayer short={short} soundOn={soundOn} setSoundOn={setSoundOn}/>:<iframe src={playerUrl(short.source,short.externalId)} title={short.title} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen/>)
             :<button className="short-poster" onClick={()=>goTo(index)} aria-label={`Play ${short.title}`}><ShortThumb short={short}/><span><Play fill="white"/></span></button>}
+          {/* While calm, a clear layer over the video: a tap brings the buttons back, a swipe scrolls on. */}
+          {index===active&&!timeUp&&calm&&<button className="short-tap" onClick={wake} aria-label="Show buttons"/>}
           {index===active&&!timeUp&&related.length>0&&<div className={`short-tray${trayOpen?'':' closed'}`}>
             <div className="short-tray-head"><span className="short-tray-tag">{short.category}</span><strong>{sameTopic.length?shared.site.texts.shortsRelated:shared.site.texts.shortsMore}</strong><button onClick={()=>setTrayOpen(!trayOpen)} aria-label={trayOpen?'Hide related shorts':'Show related shorts'}>{trayOpen?<ChevronDown/>:<ChevronUp/>}</button></div>
-            {trayOpen&&<div className="short-tray-row">{related.map(r=><button key={r.id} onClick={()=>goTo(feed.indexOf(r))}><ShortThumb short={r}/><span>{r.title}</span></button>)}</div>}
+            {trayOpen&&<div className="short-tray-row">{related.map(r=><button key={r.id} onClick={()=>playNext(r.id)}><ShortThumb short={r}/><span>{r.title}</span></button>)}</div>}
           </div>}
           {index===active&&timeUp&&<div className="short-break"><div>☾</div><h2>{shared.site.texts.breakTitle}</h2><p>{shared.site.texts.breakText}</p></div>}
         </div>
         <div className="short-info"><span className="short-tag">{short.category}</span><h2>{short.title}</h2><p>{short.channel}</p></div>
       </section>)}
     </div>
-    {device!=='mobile'&&<div className="shorts-arrows"><button onClick={()=>goTo(Math.max(active-1,0))} disabled={active===0} aria-label="Previous short"><ChevronUp/></button><button onClick={()=>goTo(Math.min(active+1,feed.length-1))} disabled={active>=feed.length-1} aria-label="Next short"><ChevronDown/></button></div>}
   </div>
 }
 
@@ -318,6 +377,9 @@ function AppShell({device}: {device:'desktop'|'tablet'|'mobile'}){
   const searchAllowed=shared.searchAllowed&&site.features.search
   const [drawer,setDrawer]=useState(false)
   const [profileOpen,setProfileOpen]=useState(false)
+  // While a short plays on its own, the menus get out of the way (phones).
+  const [shortsCalm,setShortsCalm]=useState(false)
+  const [searchOpen,setSearchOpen]=useState(false)
   const [shortStart,setShortStart]=useState<string|null>(null)
   const openShorts=(id:string)=>{setShortStart(id);setActiveNav('shorts');setSearch('')}
   const filtered=useMemo(()=>videos.filter(v=>
@@ -396,13 +458,15 @@ function AppShell({device}: {device:'desktop'|'tablet'|'mobile'}){
   const bottomItems=([[Home,'home','Home'],[Clapperboard,'shorts','Shorts'],[Compass,'explore','Explore'],[Heart,'favorites','Favorites'],[UserRound,'profile','Profile']] as const).filter(([,target])=>target==='profile'||featureOn(site,target))
   const suggestions=tx.searchSuggestions.split(',').map(t=>t.trim()).filter(Boolean)
   const initial=(site.profile.name.trim()[0]??'A').toUpperCase()
-  return <div className={`app-shell ${device}`}>
+  return <div className={`app-shell ${device}${activeNav==='shorts'&&shortsCalm?' immersive':''}`}>
     {drawer&&<div className="drawer-backdrop" onClick={()=>setDrawer(false)}><aside className="drawer" onClick={e=>e.stopPropagation()}><div className="drawer-head"><Logo/><button onClick={()=>setDrawer(false)}><X/></button></div><SideNav active={activeNav} go={t=>{go(t);setDrawer(false)}}/></aside></div>}
     <header className="topbar">
       {isMobile&&<button className="icon-btn" onClick={()=>setDrawer(true)}><Menu/></button>}
       <Logo/>
       {!isMobile&&<button className="tablet-menu" onClick={()=>setDrawer(true)}><Menu/></button>}
-      {searchAllowed&&<div className="searchbox"><Search size={18}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={tx.searchPlaceholder}/><button onClick={()=>setSearch('')}><X size={14}/></button></div>}
+      {/* Phones show only a search icon; tapping it opens the search box over the top bar. */}
+      {searchAllowed&&isMobile&&!searchOpen&&!search&&<button className="icon-btn search-toggle" onClick={()=>setSearchOpen(true)} aria-label="Search"><Search/></button>}
+      {searchAllowed&&(!isMobile||searchOpen||search)&&<div className={`searchbox${isMobile?' search-open':''}`}><Search size={18}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={tx.searchPlaceholder} autoFocus={isMobile}/><button onClick={()=>{setSearch('');if(isMobile) setSearchOpen(false)}} aria-label={isMobile?'Close search':'Clear search'}><X size={14}/></button></div>}
       {kidsLock&&<div className="safe-lock" role="status"><ShieldCheck/><span>{tx.safeMode}</span></div>}
       <div className="top-actions">
         {site.features.parentZone&&!kidsLock&&<button className="parent-btn" onClick={()=>{setParentZone(true)}}><ShieldCheck/><span>{tx.parentButton}</span></button>}
@@ -413,7 +477,7 @@ function AppShell({device}: {device:'desktop'|'tablet'|'mobile'}){
     </header>
     {!isMobile&&<aside className={`sidebar ${isTablet?'collapsed':''}`}><SideNav active={activeNav} go={go}/></aside>}
     <main className={`main-content${activeNav==='shorts'?' shorts-mode':''}`}>
-      {activeNav==='shorts'?<ShortsView key={shortStart??'feed'} device={device} startId={shortStart}/>:library?<section className="library-page"><div className="library-hero"><div className="library-mascot">{fav?<Heart/>:<History/>}</div><div><p>{fav?tx.favoritesEyebrow:tx.historyEyebrow}</p><h1>{fav?tx.favoritesTitle:tx.historyTitle}</h1><span>{fav?tx.favoritesSubtitle:tx.historySubtitle}</span></div></div>{filtered.length?<div className="video-grid">{filtered.map(v=><VideoCard key={v.id} video={v} onSelect={()=>selectVideo(v)} favorite={favorites.includes(v.id)} onFavorite={()=>toggleFavorite(v.id)}/>)}</div>:<div className="empty-state library-empty"><div className="empty-illustration">{fav?<Heart/>:<Play/>}</div><h2>{fav?tx.favoritesEmptyTitle:tx.historyEmptyTitle}</h2><p>{fav?tx.favoritesEmptyText:tx.historyEmptyText}</p><button onClick={()=>go('home')}>{tx.emptyButton}</button></div>}</section>:<>
+      {activeNav==='shorts'?<ShortsView key={shortStart??'feed'} device={device} startId={shortStart} onCalm={setShortsCalm}/>:library?<section className="library-page"><div className="library-hero"><div className="library-mascot">{fav?<Heart/>:<History/>}</div><div><p>{fav?tx.favoritesEyebrow:tx.historyEyebrow}</p><h1>{fav?tx.favoritesTitle:tx.historyTitle}</h1><span>{fav?tx.favoritesSubtitle:tx.historySubtitle}</span></div></div>{filtered.length?<div className="video-grid">{filtered.map(v=><VideoCard key={v.id} video={v} onSelect={()=>selectVideo(v)} favorite={favorites.includes(v.id)} onFavorite={()=>toggleFavorite(v.id)}/>)}</div>:<div className="empty-state library-empty"><div className="empty-illustration">{fav?<Heart/>:<Play/>}</div><h2>{fav?tx.favoritesEmptyTitle:tx.historyEmptyTitle}</h2><p>{fav?tx.favoritesEmptyText:tx.historyEmptyText}</p><button onClick={()=>go('home')}>{tx.emptyButton}</button></div>}</section>:<>
         <div className="category-row">{['All',...shared.categories.filter(c=>allowedCategories.includes(c))].map(c=><button key={c} className={activeCategory===c?'active':''} onClick={()=>setActiveCategory(c)}>{c}</button>)}</div>
         {site.features.ageFilter&&<div className="filter-row"><div className="age-filter">{(['All','3-5','6-8','9-12'] as const).map(a=><button key={a} className={age===a?'active':''} onClick={()=>setAge(a)}>{a==='All'?'All ages':a==='3-5'?'3–5':a==='6-8'?'6–8':'9–12'}</button>)}</div></div>}
         {activeNav==='explore'?<ExplorePage videos={videos} selectVideo={selectVideo} favorites={favorites} toggleFavorite={toggleFavorite} setCategory={(category)=>{setActiveCategory(category);setActiveNav(category==='All'?'home':'explore')}}/>:
@@ -477,9 +541,22 @@ function VideoCard({video,onSelect,favorite,onFavorite}:{video:Video,onSelect:()
 function WatchView({device,video,selectVideo,onBack,favorite,toggleFavorite}:{device:'desktop'|'tablet'|'mobile';video:Video;selectVideo:(v:Video)=>void;onBack:()=>void;favorite:boolean;toggleFavorite:()=>void}){
   const shared=useShared()
   const accessible=shared.videos.filter(v=>shared.approvedVideos.includes(v.id)&&shared.allowedCategories.includes(v.category)&&(shared.ageRestriction==='All'||v.age===shared.ageRestriction))
-  const index=accessible.findIndex(v=>v.id===video.id)
-  const move=(delta:number)=>{if(!accessible.length)return;const next=accessible[(Math.max(index,0)+delta+accessible.length)%accessible.length];selectVideo(next)}
-  const curated=accessible.filter(v=>v.category===video.category&&v.id!==video.id).concat(accessible.filter(v=>v.category!==video.category&&v.id!==video.id)).slice(0,device==='mobile'?3:5)
+  // Videos to scroll through while one plays: the same subject first, then everything else.
+  // They come in batches as the child scrolls down, starting again for each new video.
+  const allNext=accessible.filter(v=>v.category===video.category&&v.id!==video.id).concat(accessible.filter(v=>v.category!==video.category&&v.id!==video.id))
+  const [batch,setBatch]=useState({for:video.id,count:12})
+  const shown=batch.for===video.id?batch.count:12
+  const curated=allNext.slice(0,shown)
+  const moreRef=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    const sentinel=moreRef.current
+    if(!sentinel) return
+    const observer=new IntersectionObserver(([entry])=>{
+      if(entry.isIntersecting) setBatch(b=>({for:video.id,count:(b.for===video.id?b.count:12)+12}))
+    },{rootMargin:'400px'})
+    observer.observe(sentinel)
+    return ()=>observer.disconnect()
+  },[video.id,shown])
 
   useEffect(()=>{
     const iframe=document.querySelector<HTMLIFrameElement>(`.watch-shell.${device} .player iframe`)
@@ -514,6 +591,34 @@ function WatchView({device,video,selectVideo,onBack,favorite,toggleFavorite}:{de
   const source=sourceOf(video)
   const isReel=source!=='youtube' // other platforms' players cannot report play/pause to us
   const isVertical=VERTICAL_SOURCES.includes(source)
+  // Full screen turns the phone sideways for wide videos, whether it was our Fullscreen button
+  // or the player's own one, and lets it turn back when full screen ends.
+  // Full screen is on our player box (not the video frame) so the parent lock can sit on top.
+  // Phones without real full screen (iPhone) get the player stretched over the whole page.
+  const playerRef=useRef<HTMLDivElement>(null)
+  const [realFull,setRealFull]=useState(false)
+  const [pageFull,setPageFull]=useState(false)
+  const isFull=realFull||pageFull
+  const {screenLocked,setScreenLocked}=shared
+  const [pin,setPin]=useState<null|'create'|'check'>(null)
+  const enterFull=()=>{
+    const box=playerRef.current
+    if(box&&document.fullscreenEnabled&&box.requestFullscreen) box.requestFullscreen().catch(()=>setPageFull(true))
+    else setPageFull(true)
+  }
+  const exitFull=()=>{setPageFull(false);if(document.fullscreenElement) document.exitFullscreen().catch(()=>{})}
+  const lockScreen=()=>{if(hasParentPin()) setScreenLocked(true); else setPin('create')}
+  useEffect(()=>{
+    const orientation=screen.orientation as ScreenOrientation&{lock?:(o:string)=>Promise<void>}
+    const onChange=()=>{
+      setRealFull(Boolean(document.fullscreenElement))
+      if(document.fullscreenElement){if(!isVertical) orientation?.lock?.('landscape').catch(()=>{})}
+      else orientation?.unlock?.()
+    }
+    document.addEventListener('fullscreenchange',onChange)
+    return ()=>document.removeEventListener('fullscreenchange',onChange)
+  },[isVertical])
+  const pinPad=pin&&<PinPad mode={pin} title={pin==='create'?'Parent lock':'Unlock the screen'} onCancel={()=>setPin(null)} onDone={()=>{setPin(null);setScreenLocked(pin==='create')}}/>
   useEffect(()=>{
     // Instagram's player cannot report play/pause, so a reel counts while it is on screen.
     if((!isReel&&playback!=='playing')||timeUp) return
@@ -539,10 +644,17 @@ function WatchView({device,video,selectVideo,onBack,favorite,toggleFavorite}:{de
   const backHome=()=>{shared.setSelected(null);shared.setActiveNav('home');shared.setActiveCategory('All');shared.setSearch('');shared.setCompleted(false);shared.setPlayback('paused');onBack()}
   const explore=()=>{shared.setSelected(null);shared.setActiveNav(shared.site.features.explore?'explore':'home');shared.setActiveCategory(video.category);shared.setSearch('');shared.setCompleted(false);shared.setPlayback('paused');onBack()}
 
-  return <div className={`watch-shell ${device}`}><header className="watch-top"><button className="icon-btn" onClick={onBack}><ChevronLeft/></button><Logo/><div className="watch-actions"><button className={favorite?'liked':''} onClick={toggleFavorite}><Heart fill={favorite?'currentColor':'none'}/></button><button onClick={()=>{shared.setSelected(null);shared.setActiveNav(shared.site.features.explore?'explore':'home');shared.setActiveCategory('All');shared.setSearch('')}}><Search/></button><button className="avatar" onClick={()=>{shared.setSelected(null);shared.setActiveNav(shared.site.features.favorites?'favorites':'home')}}>{(shared.site.profile.name.trim()[0]??'A').toUpperCase()}</button></div></header><main className="watch-content"><section className="watch-main"><div className={`player${isVertical?' reel':''}`}>{timeUp?null:isReel?<iframe key={video.id} src={playerUrl(source,externalIdOf(video))} title={video.title} allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowFullScreen/>:<iframe src={`https://www.youtube.com/embed/${video.id}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1&iv_load_policy=3&playsinline=1&fs=1`} title={video.title} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen onLoad={e=>hello(e.currentTarget)}/>}
+  return <div className={`watch-shell ${device}`}><header className="watch-top"><button className="icon-btn" onClick={onBack}><ChevronLeft/></button><Logo/><div className="watch-actions"><button className={favorite?'liked':''} onClick={toggleFavorite}><Heart fill={favorite?'currentColor':'none'}/></button><button onClick={()=>{shared.setSelected(null);shared.setActiveNav(shared.site.features.explore?'explore':'home');shared.setActiveCategory('All');shared.setSearch('')}}><Search/></button><button className="avatar" onClick={()=>{shared.setSelected(null);shared.setActiveNav(shared.site.features.favorites?'favorites':'home')}}>{(shared.site.profile.name.trim()[0]??'A').toUpperCase()}</button></div></header><main className="watch-content"><section className="watch-main"><div ref={playerRef} className={`player${isVertical?' reel':''}${pageFull?' page-full':''}${isFull?' is-full':''}`}>{timeUp?null:isReel?<iframe key={video.id} src={playerUrl(source,externalIdOf(video))} title={video.title} allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowFullScreen/>:<iframe src={`https://www.youtube.com/embed/${video.id}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1&iv_load_policy=3&playsinline=1&fs=0`} title={video.title} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen onLoad={e=>hello(e.currentTarget)}/>}
     {timeUp&&<div className="completion-screen time-up"><div className="completion-badge">☾</div><p className="completion-kicker">TIME FOR A BREAK</p><h1>{shared.site.texts.breakTitle}</h1><p>You watched {Math.floor(shared.watchedToday/60)} minutes. {shared.site.texts.breakText}</p><div className="completion-actions"><button onClick={backHome}><Home/><span>Back to home</span></button></div></div>}
     {!timeUp&&shared.completed&&<div className="completion-screen"><div className="confetti c1"></div><div className="confetti c2"></div><div className="confetti c3"></div><div className="completion-badge">★</div><p className="completion-kicker">{shared.site.texts.doneKicker}</p><h1>{shared.site.texts.doneTitle}</h1><p>{shared.site.texts.doneText}</p><div className="completion-actions"><button onClick={replay}>↻ <span>Watch again</span></button><button onClick={backHome}><Home/><span>Back to home</span></button><button onClick={explore}><Compass/><span>Explore more</span></button></div><div className="completion-videos">{curated.slice(0,3).map(v=><button key={v.id} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><span>{v.title}</span></button>)}</div></div>}
-  </div><div className="watch-title-row"><div><span className="age-pill">{video.age} years</span><h1>{video.title}</h1><p>{video.channel}</p></div><div className="watch-buttons"><button className={favorite?'liked':''} onClick={toggleFavorite}><Heart fill={favorite?'currentColor':'none'}/><span>Favorite</span></button><button onClick={()=>document.querySelector<HTMLIFrameElement>(`.watch-shell.${device} .player iframe`)?.requestFullscreen()}><Maximize2/><span>Fullscreen</span></button></div></div><div className="description"><p>{video.description}</p><div><span>{video.category}</span><span>Age {video.age}</span><span>{SOURCE_LABELS[source]}{video.via?` · via ${video.via}`:''}</span></div></div><div className="next-controls"><button onClick={()=>move(-1)}><ChevronLeft/> Previous</button><button onClick={()=>move(1)}>Next <ChevronRight/></button></div></section><aside className="related"><h2>{shared.site.texts.watchNext}</h2>{curated.map(v=><button className="related-card" key={v.id} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><div><h3>{v.title}</h3><p>{v.channel}</p><span>{v.duration}</span></div></button>)}</aside></main></div>
+    {isFull&&!screenLocked&&!pin&&<div className="player-tools"><button className="player-lock" onClick={lockScreen}><Lock/><span>Parent lock</span></button><button onClick={exitFull} aria-label="Exit full screen"><Minimize2/></button></div>}
+    {/* Locked: nothing under this layer can be touched; only the small lock opens the PIN pad. */}
+    {screenLocked&&isFull&&!pin&&<div className="screen-shield"><button className="shield-unlock" onClick={()=>setPin('check')} aria-label="Unlock (parent)"><Lock/></button></div>}
+    {isFull&&pinPad}
+  </div><div className="watch-title-row"><h1 title={video.title}>{video.title}</h1><div className="watch-buttons"><button className={favorite?'liked':''} onClick={toggleFavorite} aria-label="Favorite"><Heart fill={favorite?'currentColor':'none'}/></button><button aria-label="Fullscreen" onClick={enterFull}><Maximize2/></button></div></div></section><aside className="related" aria-label={shared.site.texts.watchNext}>{curated.map(v=><button className="related-card" key={v.id} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><div><h3>{v.title}</h3><p>{v.channel}</p><span>{v.duration}</span></div></button>)}{shown<allNext.length&&<div ref={moreRef} className="related-more" aria-hidden/>}</aside></main>
+    {screenLocked&&!isFull&&<div className="screen-lock-page">{pin?pinPad:<div className="screen-lock-card"><Lock/><h2>Screen locked by a parent</h2><button className="lock-back" onClick={enterFull}><Maximize2/> Back to the video</button><button className="lock-unlock" onClick={()=>setPin('check')}>Parent: unlock</button></div>}</div>}
+    {!isFull&&!screenLocked&&pinPad}
+  </div>
 }
 
 function ParentZone({onClose,device}:{onClose:()=>void;device:'desktop'|'tablet'|'mobile'}){
@@ -551,7 +663,10 @@ function ParentZone({onClose,device}:{onClose:()=>void;device:'desktop'|'tablet'
   const [videoSearch,setVideoSearch]=useState('')
   const [videoCategory,setVideoCategory]=useState('All')
   const [tab,setTab]=useState<'overview'|'categories'|'videos'|'preferences'>('overview')
-  const closeParent=()=>onClose()
+  const closeParent=()=>{if(!pinStep) onClose()}
+  // The parent PIN for the full-screen lock: changing it asks for the old one first.
+  const [hasPin,setHasPin]=useState(hasParentPin)
+  const [pinStep,setPinStep]=useState<null|'check'|'create'>(null)
   const [link,setLink]=useState('')
   const [newTitle,setNewTitle]=useState('')
   const [newCategory,setNewCategory]=useState(shared.categories[0]??'Educational')
@@ -574,9 +689,39 @@ function ParentZone({onClose,device}:{onClose:()=>void;device:'desktop'|'tablet'
   {tab==='overview'&&<div className="parent-scroll"><div className="parent-section lock-section"><div><ShieldCheck/><div><h3>Kids Lock Mode</h3><p>Keep the child inside approved content.</p></div></div><button className={`toggle ${shared.kidsLock?'on':''}`} onClick={()=>shared.setKidsLock(!shared.kidsLock)}><span/></button></div>{shared.kidsLock&&<div className="safe-lock-preview">{shared.site.texts.safeMode}</div>}<div className="parent-section"><h3>Age restrictions</h3><div className="age-options">{(['All','3-5','6-8','9-12'] as const).map(a=><button key={a} className={shared.ageRestriction===a?'active':''} onClick={()=>shared.setAgeRestriction(a)}>{a==='All'?'All ages':a}</button>)}</div></div><div className="parent-section"><h3>Daily screen time</h3><div className="range-row"><span>{minutes} min</span><input type="range" min="15" max="180" step="15" value={minutes} onChange={e=>setMinutes(Number(e.target.value))}/></div><p className="section-help">Watched today: {Math.floor(shared.watchedToday/60)} min{shared.bonusMinutes?` (+${shared.bonusMinutes} min added)`:""}. When the limit is reached, KIDSTube shows a break screen.</p><button className="add-time" onClick={()=>shared.addBonusMinutes(15)}>+15 min today</button></div></div>}
   {tab==='categories'&&<div className="parent-scroll"><div className="parent-section"><h3>Manage Allowed Categories</h3><p className="section-help">Choose exactly what appears in the child interface.</p><div className="category-switches">{shared.categories.map(category=><label key={category}><span>{category}</span><input type="checkbox" checked={shared.allowedCategories.includes(category)} onChange={()=>shared.toggleAllowedCategory(category)}/><i/></label>)}</div></div></div>}
   {tab==='videos'&&<div className="parent-scroll"><div className="manage-videos"><div className="add-video"><h3>Add a video</h3><p className="section-help">Paste a link from YouTube, Instagram, TikTok, Vimeo or Dailymotion. Only public videos that allow embedding will play.</p><input value={link} onChange={e=>{setLink(e.target.value);setAddMessage('')}} placeholder="https://www.instagram.com/reel/… or https://youtu.be/…"/><input value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="Title (what your child will see)"/><div className="add-video-row"><select value={newCategory} onChange={e=>setNewCategory(e.target.value)}>{shared.categories.map(c=><option key={c}>{c}</option>)}</select><select value={newAge} onChange={e=>setNewAge(e.target.value as Age)}>{(['3-5','6-8','9-12'] as const).map(a=><option key={a} value={a}>Age {a}</option>)}</select><button onClick={addVideo}>Add video</button></div>{addMessage&&<p className="add-message">{addMessage}</p>}</div><h3>Manage Approved Videos</h3><div className="manage-filters"><div className="manage-search"><Search/><input value={videoSearch} onChange={e=>setVideoSearch(e.target.value)} placeholder="Search video titles"/></div><select value={videoCategory} onChange={e=>setVideoCategory(e.target.value)}><option>All</option>{shared.categories.map(c=><option key={c}>{c}</option>)}</select></div><div className="approved-list">{filteredManaged.map(video=><div className="approved-row" key={video.id}><Thumbnail video={video}/><div><strong>{video.title}</strong><span>{video.category} · Age {video.age} · {video.source==='instagram'?'Instagram':video.via??'YouTube'}</span>{video.custom&&<button className="remove-video" onClick={()=>shared.removeCustomVideo(video.id)}>Remove</button>}</div><button className={shared.approvedVideos.includes(video.id)?'approved':'blocked'} onClick={()=>shared.toggleApprovedVideo(video.id)}>{shared.approvedVideos.includes(video.id)?'Approved':'Blocked'}</button></div>)}</div></div></div>}
-  {tab==='preferences'&&<div className="parent-scroll"><div className="parent-section"><h3>Search Permissions</h3><div className="permission-row"><span>Allow child search</span><button className={`toggle ${shared.searchAllowed?'on':''}`} onClick={()=>shared.setSearchAllowed(!shared.searchAllowed)}><span/></button></div></div><p className="parent-note">Settings are saved on this device and apply straight away.</p></div>}
-  <button className="save-parent" onClick={closeParent}>Save settings</button></section></div>
+  {tab==='preferences'&&<div className="parent-scroll"><div className="parent-section"><h3>Search Permissions</h3><div className="permission-row"><span>Allow child search</span><button className={`toggle ${shared.searchAllowed?'on':''}`} onClick={()=>shared.setSearchAllowed(!shared.searchAllowed)}><span/></button></div></div><div className="parent-section"><h3>Parent lock PIN</h3><p className="section-help">In full screen, “Parent lock” keeps the child on the video until this PIN is entered.</p><div className="permission-row"><span>{hasPin?'PIN is set':'No PIN yet'}</span><button className="pin-change" onClick={()=>setPinStep(hasPin?'check':'create')}>{hasPin?'Change PIN':'Set PIN'}</button></div></div><p className="parent-note">Settings are saved on this device and apply straight away.</p></div>}
+  <button className="save-parent" onClick={closeParent}>Save settings</button></section>
+  {pinStep&&<div className="pin-overlay" onClick={e=>e.stopPropagation()}><PinPad key={pinStep} mode={pinStep} title={pinStep==='check'?'Current PIN':'New parent PIN'} onCancel={()=>setPinStep(null)} onDone={()=>{if(pinStep==='check') setPinStep('create'); else{setPinStep(null);setHasPin(true)}}}/></div>}
+  </div>
 }
+
+/**
+ * Once per browser: settings saved before small subjects were combined into sections.
+ * A section stays blocked only if the parent had blocked every subject in it, and videos
+ * a parent added move to their subject's section.
+ */
+function migrateMergedCategories(){
+  try{
+    // how many merge steps this browser has already applied ('1' was written by the first one)
+    const done=Number(localStorage.getItem('kidstube:categoriesMerged')??0)||0
+    if(done>=CATEGORY_MERGES.length) return
+    let blocked=JSON.parse(localStorage.getItem('kidstube:blockedCategories')??'[]') as string[]
+    let custom=JSON.parse(localStorage.getItem('kidstube:customVideos')??'[]') as {category?:string}[]
+    if(!Array.isArray(blocked)) blocked=[]
+    if(!Array.isArray(custom)) custom=[]
+    for(let step=done;step<CATEGORY_MERGES.length;step++){
+      const merged=new Set(Object.values(CATEGORY_MERGES[step]).flat())
+      const next=blocked.filter(name=>!merged.has(name))
+      for(const [section,names] of Object.entries(CATEGORY_MERGES[step])) if(names.every(n=>blocked.includes(n))) next.push(section)
+      blocked=[...new Set(next)]
+      custom=custom.map(v=>typeof v?.category==='string'?{...v,category:mergedInStep(step,v.category)}:v)
+    }
+    localStorage.setItem('kidstube:blockedCategories',JSON.stringify(blocked))
+    localStorage.setItem('kidstube:customVideos',JSON.stringify(custom))
+    localStorage.setItem('kidstube:categoriesMerged',String(CATEGORY_MERGES.length))
+  }catch{/* storage blocked: nothing saved to move */}
+}
+migrateMergedCategories()
 
 function usePersistent<T>(key:string,initial:T){
   const [value,setValue]=useState<T>(()=>{
@@ -651,6 +796,15 @@ export default function App(){
   const [completed,setCompleted]=useState(false)
   const [parentAge,setParentAge]=usePersistent('parentAge','Curious Learners')
   const [parentMinutes,setParentMinutes]=useParentSetting('minutes',site.parent.dailyMinutes,{key:'parentMinutes',default:60})
+  const [screenLocked,setScreenLocked]=usePersistent<boolean>('screenLocked',false)
+  // While locked, the phone's back button stays on this page.
+  useEffect(()=>{
+    if(!screenLocked) return
+    window.history.pushState({kidstubeLock:true},'')
+    const stay=()=>window.history.pushState({kidstubeLock:true},'')
+    window.addEventListener('popstate',stay)
+    return ()=>window.removeEventListener('popstate',stay)
+  },[screenLocked])
   const [kidsLock,setKidsLock]=useParentSetting('kidsLock',site.parent.kidsLock,{key:'kidsLock',default:false})
   const [blockedCategories,setBlockedCategories]=usePersistent<string[]>('blockedCategories',[])
   const allowedCategories=useMemo(()=>catalog.categories.filter(c=>!blockedCategories.includes(c)),[catalog.categories,blockedCategories])
@@ -677,7 +831,7 @@ export default function App(){
   const addHistory=(id:string)=>setHistory(prev=>[id,...prev.filter(x=>x!==id)].slice(0,12))
   const toggleAllowedCategory=(category:string)=>setBlockedCategories(prev=>prev.includes(category)?prev.filter(c=>c!==category):[...prev,category])
   const toggleApprovedVideo=(id:string)=>setBlockedVideos(prev=>prev.includes(id)?prev.filter(v=>v!==id):[...prev,id])
-  const value:SharedState={site,categoryInfo:catalog.categoryInfo,videos:allVideos,shorts:catalog.shorts,categories:catalog.categories,addCustomVideo,removeCustomVideo,selected,setSelected,activeNav,setActiveNav,activeCategory,setActiveCategory,age,setAge,search,setSearch,favorites,toggleFavorite,history,addHistory,parentZone,setParentZone,playback,setPlayback,playbackPosition,setPlaybackPosition,completed,setCompleted,parentAge,setParentAge,parentMinutes,setParentMinutes,kidsLock,setKidsLock,allowedCategories,toggleAllowedCategory,approvedVideos,toggleApprovedVideo,searchAllowed,setSearchAllowed,ageRestriction,setAgeRestriction,watchedToday:todayTime.seconds,addWatchTime,bonusMinutes:todayTime.bonus,addBonusMinutes}
+  const value:SharedState={site,categoryInfo:catalog.categoryInfo,videos:allVideos,shorts:catalog.shorts,categories:catalog.categories,addCustomVideo,removeCustomVideo,selected,setSelected,activeNav,setActiveNav,activeCategory,setActiveCategory,age,setAge,search,setSearch,favorites,toggleFavorite,history,addHistory,parentZone,setParentZone,playback,setPlayback,playbackPosition,setPlaybackPosition,completed,setCompleted,parentAge,setParentAge,parentMinutes,setParentMinutes,kidsLock,setKidsLock,screenLocked,setScreenLocked,allowedCategories,toggleAllowedCategory,approvedVideos,toggleApprovedVideo,searchAllowed,setSearchAllowed,ageRestriction,setAgeRestriction,watchedToday:todayTime.seconds,addWatchTime,bonusMinutes:todayTime.bonus,addBonusMinutes}
   useEffect(()=>{
     if(selected&&( !approvedVideos.includes(selected.id) || !allowedCategories.includes(selected.category) || (ageRestriction!=='All'&&selected.age!==ageRestriction))){
       setSelected(null);setCompleted(false);setPlayback('paused')
@@ -688,5 +842,5 @@ export default function App(){
       setActiveCategory('All')
     }
   },[allowedCategories,activeCategory])
-  return <SharedContext.Provider value={value}><div className={`app-root ${device}`}><AppShell device={device}/></div></SharedContext.Provider>
+  return <SharedContext.Provider value={value}><div className={`app-root ${device}`}><AppShell device={device}/>{screenLocked&&!selected&&<div className="screen-lock-page"><PinPad mode="check" title="Screen locked by a parent" onDone={()=>setScreenLocked(false)}/></div>}</div></SharedContext.Provider>
 }

@@ -113,7 +113,7 @@ function Login({ onSignedIn }: { onSignedIn: (admin: Admin) => void }) {
 
 const ACTION_LABELS: Record<string, string> = {
   login: 'signed in', 'video.create': 'added', 'video.update': 'edited', 'video.delete': 'deleted',
-  'category.create': 'added category', 'category.rename': 'renamed category', 'category.delete': 'deleted category',
+  'category.create': 'added category', 'category.rename': 'renamed category', 'category.delete': 'deleted category', 'category.merge': 'combined categories into',
   'category.update': 'restyled category', 'category.reorder': 'reordered categories',
   'site.update': 'changed the site design', 'media.upload': 'uploaded picture', 'media.delete': 'deleted picture',
 }
@@ -435,7 +435,7 @@ function Categories({ onAuthError }: { onAuthError: (e: unknown) => void }) {
         <input className="cms-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="New category name" maxLength={60} />
         <button className="cms-primary" disabled={!name.trim()}><Plus /> Add category</button>
       </form>
-      <p className="cms-muted">The order here is the order of the category buttons in the app. Categories marked “Show as tile” appear as coloured tiles on the home and Explore pages.</p>
+      <p className="cms-muted">The order here is the order of the category buttons in the app. Categories marked “Show as tile” appear as coloured tiles on the home and Explore pages. To combine two categories, use “Combine into…”: the videos move over and the old category is removed.</p>
       {error && <div className="cms-error">{error}</div>}
       {!rows ? <div className="cms-loading">Loading…</div> : (
         <div className="cms-table-wrap">
@@ -467,6 +467,14 @@ function Categories({ onAuthError }: { onAuthError: (e: unknown) => void }) {
                         <button onClick={() => reorder(i, -1)} disabled={i === 0} aria-label="Move up"><ArrowUp /></button>
                         <button onClick={() => reorder(i, 1)} disabled={i === rows.length - 1} aria-label="Move down"><ArrowDown /></button>
                         <button onClick={() => setRenaming({ from: c.name, to: c.name })} aria-label="Rename"><Pencil /></button>
+                        <select className="cms-merge" value="" aria-label={`Combine ${c.name} into another category`} title="Combine into another category: its videos move there" onChange={(e) => {
+                          const into = e.target.value
+                          if (into && window.confirm(`Combine “${c.name}” into “${into}”?\n\nIts ${c.videos} video(s) move to “${into}” and “${c.name}” is removed.`))
+                            run(() => api(`/categories/${encodeURIComponent(c.name)}/merge`, { method: 'POST', body: { into } }))
+                        }}>
+                          <option value="">Combine into…</option>
+                          {rows.filter((r) => r.name !== c.name).map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}
+                        </select>
                         <button disabled={c.videos > 0} title={c.videos > 0 ? 'Move or delete its videos first' : 'Delete'} onClick={() => window.confirm(`Delete category “${c.name}”?`) && run(() => api(`/categories/${encodeURIComponent(c.name)}`, { method: 'DELETE' }))} aria-label="Delete"><Trash2 /></button>
                       </div>
                     </td>
