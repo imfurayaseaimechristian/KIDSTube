@@ -68,6 +68,7 @@ export const TEXT_FIELDS = [
   { key: 'safeMode', group: 'Top bar', label: 'Safe mode badge', value: "You're in Safe Kids Mode!" },
   { key: 'seeAll', group: 'Home page', label: '"See all" link', value: 'See all' },
   { key: 'shortsButton', group: 'Home page', label: 'Shorts shelf button', value: 'Watch shorts' },
+  { key: 'moreVideos', group: 'Home page', label: 'Rows that keep loading at the end', value: 'More to watch' },
   { key: 'exploreEyebrow', group: 'Explore page', label: 'Small heading', value: 'DISCOVER SOMETHING NEW' },
   { key: 'exploreTitle', group: 'Explore page', label: 'Title', value: 'Explore your world' },
   { key: 'exploreSubtitle', group: 'Explore page', label: 'Subtitle', value: 'Hand-picked videos for curious explorers.' },

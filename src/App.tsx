@@ -193,7 +193,7 @@ function YouTubeShortPlayer({short,soundOn,setSoundOn}:{short:Short;soundOn:bool
 }
 
 /** The feed again in a different order, without the same short twice in a row across the join. */
-function reshuffle(feed:Short[],round:number,previous:Short|undefined){
+function reshuffle<T extends {id:string}>(feed:T[],round:number,previous:T|undefined){
   if(feed.length<2) return feed
   const list=[...feed]
   let seed=round*2654435761%4294967296||1
@@ -201,6 +201,13 @@ function reshuffle(feed:Short[],round:number,previous:Short|undefined){
   for(let i=list.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[list[i],list[j]]=[list[j],list[i]]}
   if(previous&&list[0].id===previous.id) list.push(list.shift()!)
   return list
+}
+
+/** The first `count` items of a list that never ends: the list, then again in a new order each round. */
+function endless<T extends {id:string}>(items:T[],count:number):T[]{
+  const out:T[]=[]
+  for(let round=0;out.length<count&&items.length;round++) out.push(...(round===0?items:reshuffle(items,round,out[out.length-1])))
+  return out.slice(0,count)
 }
 
 /** How long the short plays before the buttons and titles get out of the way. */
@@ -381,6 +388,16 @@ function AppShell({device}: {device:'desktop'|'tablet'|'mobile'}){
   // While a short plays on its own, the menus get out of the way (phones).
   const [shortsCalm,setShortsCalm]=useState(false)
   const [searchOpen,setSearchOpen]=useState(false)
+  // Extra rows at the end of the home page; more are added whenever the end comes into view.
+  const [moreRows,setMoreRows]=useState(2)
+  const feedMoreRef=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    const sentinel=feedMoreRef.current
+    if(!sentinel) return
+    const observer=new IntersectionObserver(([entry])=>{if(entry.isIntersecting) setMoreRows(n=>n+3)},{rootMargin:'600px'})
+    observer.observe(sentinel)
+    return ()=>observer.disconnect()
+  })
   const [shortStart,setShortStart]=useState<string|null>(null)
   const openShorts=(id:string)=>{setShortStart(id);setActiveNav('shorts');setSearch('')}
   const filtered=useMemo(()=>videos.filter(v=>
@@ -428,15 +445,28 @@ function AppShell({device}: {device:'desktop'|'tablet'|'mobile'}){
     const shelf=site.home.find(s=>s.type==='shorts')
     const template:HomeSection=shelf?{...shelf,visible:true}:{id:'shorts',type:'shorts',title:'Shorts',eyebrow:'Quick and fun',visible:true,filter:{by:'all',value:''},limit:10}
     let rows=0, extra=0
-    return site.home.flatMap(s=>{
-      const out=[renderSection(s)]
-      const isRow=s.visible&&(s.type==='continue'?watched.length>0:s.type==='videos'&&sectionVideos(s).length>0)
-      if(isRow&&every>0&&++rows%every===0){
+    const shortsAfterRow=(out:React.ReactNode[])=>{
+      if(every>0&&++rows%every===0){
         extra++
         out.push(<ShortsShelf key={`more-shorts-${extra}`} section={template} offset={extra*(isMobile?4:template.limit)} count={isMobile?4:undefined} onOpen={openShorts}/>)
       }
+    }
+    const page=site.home.flatMap(s=>{
+      const out:React.ReactNode[]=[renderSection(s)]
+      const isRow=s.visible&&(s.type==='continue'?watched.length>0:s.type==='videos'&&sectionVideos(s).length>0)
+      if(isRow) shortsAfterRow(out)
       return out
     })
+    // The page never ends: more rows of videos (and shorts) keep coming as the child scrolls.
+    if(!accessible.length) return page
+    const perRow=isMobile?4:isTablet?4:5
+    const stream=endless(accessible,moreRows*perRow)
+    for(let r=0;r<moreRows;r++){
+      page.push(<VideoSection key={`more-${r}`} title={tx.moreVideos} eyebrow="" videos={stream.slice(r*perRow,(r+1)*perRow)} seeAll={false} {...rowProps}/>)
+      shortsAfterRow(page)
+    }
+    page.push(<div key="feed-more" ref={feedMoreRef} className="feed-more" aria-hidden/>)
+    return page
   }
   const renderSection=(s:HomeSection)=>{
     if(!s.visible) return null
@@ -530,11 +560,11 @@ function SideNav({active,go}:{active:string,go:(target:NavTarget)=>void}){
   return <nav className="side-nav">{visible.map(item=>{const Icon=ICONS[item.icon];return <button key={item.id} className={active===item.target?'active':''} onClick={()=>go(item.target)}><Icon/><span>{item.label}</span></button>})}</nav>
 }
 
-function VideoSection({title,eyebrow,videos,selectVideo,favorites,toggleFavorite}:{title:string,eyebrow:string,videos:Video[],selectVideo:(v:Video)=>void,favorites:string[],toggleFavorite:(id:string)=>void}){
+function VideoSection({title,eyebrow,videos,selectVideo,favorites,toggleFavorite,seeAll=true}:{title:string,eyebrow:string,videos:Video[],selectVideo:(v:Video)=>void,favorites:string[],toggleFavorite:(id:string)=>void,seeAll?:boolean}){
   const shared=useShared()
   const visible=videos.filter(v=>shared.approvedVideos.includes(v.id)&&shared.allowedCategories.includes(v.category)&&(shared.ageRestriction==='All'||v.age===shared.ageRestriction))
   if(!visible.length) return null
-  return <section className="video-section"><div className="section-heading"><div>{eyebrow&&<p className="eyebrow">{eyebrow}</p>}<h2>{title}</h2></div><button onClick={()=>{const first=visible[0];shared.setActiveCategory(first.category);shared.setActiveNav(shared.site.features.explore?'explore':'home');shared.setSearch('')}}>{shared.site.texts.seeAll} <ChevronRight/></button></div><div className="card-row">{visible.map(v=><VideoCard key={v.id} video={v} onSelect={()=>selectVideo(v)} favorite={favorites.includes(v.id)} onFavorite={()=>toggleFavorite(v.id)}/>)}</div></section>
+  return <section className="video-section"><div className="section-heading"><div>{eyebrow&&<p className="eyebrow">{eyebrow}</p>}<h2>{title}</h2></div>{seeAll&&<button onClick={()=>{const first=visible[0];shared.setActiveCategory(first.category);shared.setActiveNav(shared.site.features.explore?'explore':'home');shared.setSearch('')}}>{shared.site.texts.seeAll} <ChevronRight/></button>}</div><div className="card-row">{visible.map((v,i)=><VideoCard key={`${v.id}-${i}`} video={v} onSelect={()=>selectVideo(v)} favorite={favorites.includes(v.id)} onFavorite={()=>toggleFavorite(v.id)}/>)}</div></section>
 }
 
 function VideoCard({video,onSelect,favorite,onFavorite}:{video:Video,onSelect:()=>void,favorite:boolean,onFavorite:()=>void}){return <article className="video-card"><button className="thumb" onClick={onSelect}><Thumbnail video={video}/><span className="duration">{video.duration}</span><span className="play-circle"><Play fill="white"/></span></button><div className="card-info"><button className="card-title" onClick={onSelect}><h3>{video.title}</h3></button><p>{video.channel}</p><div><span>{video.category}</span><span className="age-pill">{video.age} years</span><button className={favorite?'liked':''} onClick={onFavorite}><Heart fill={favorite?'currentColor':'none'}/></button></div></div></article>}
@@ -547,7 +577,8 @@ function WatchView({device,video,selectVideo,onBack,favorite,toggleFavorite}:{de
   const allNext=accessible.filter(v=>v.category===video.category&&v.id!==video.id).concat(accessible.filter(v=>v.category!==video.category&&v.id!==video.id))
   const [batch,setBatch]=useState({for:video.id,count:12})
   const shown=batch.for===video.id?batch.count:12
-  const curated=allNext.slice(0,shown)
+  // never runs out: after every video, they come again in a new order
+  const curated=endless(allNext,shown)
   const moreRef=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     const sentinel=moreRef.current
@@ -652,7 +683,7 @@ function WatchView({device,video,selectVideo,onBack,favorite,toggleFavorite}:{de
     {/* Locked: nothing under this layer can be touched; only the small lock opens the PIN pad. */}
     {screenLocked&&isFull&&!pin&&<div className="screen-shield"><button className="shield-unlock" onClick={()=>setPin('check')} aria-label="Unlock (parent)"><Lock/></button></div>}
     {isFull&&pinPad}
-  </div><div className="watch-title-row"><h1 title={video.title}>{video.title}</h1><div className="watch-buttons"><button className={favorite?'liked':''} onClick={toggleFavorite} aria-label="Favorite"><Heart fill={favorite?'currentColor':'none'}/></button><button aria-label="Fullscreen" onClick={enterFull}><Maximize2/></button></div></div></section><aside className="related" aria-label={shared.site.texts.watchNext}>{curated.map(v=><button className="related-card" key={v.id} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><div><h3>{v.title}</h3><p>{v.channel}</p><span>{v.duration}</span></div></button>)}{shown<allNext.length&&<div ref={moreRef} className="related-more" aria-hidden/>}</aside></main>
+  </div><div className="watch-title-row"><h1 title={video.title}>{video.title}</h1><div className="watch-buttons"><button className={favorite?'liked':''} onClick={toggleFavorite} aria-label="Favorite"><Heart fill={favorite?'currentColor':'none'}/></button><button aria-label="Fullscreen" onClick={enterFull}><Maximize2/></button></div></div></section><aside className="related" aria-label={shared.site.texts.watchNext}>{curated.map((v,i)=><button className="related-card" key={`${v.id}-${i}`} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><div><h3>{v.title}</h3><p>{v.channel}</p><span>{v.duration}</span></div></button>)}{allNext.length>0&&<div ref={moreRef} className="related-more" aria-hidden/>}</aside></main>
     {screenLocked&&!isFull&&<div className="screen-lock-page">{pin?pinPad:<div className="screen-lock-card"><Lock/><h2>Screen locked by a parent</h2><button className="lock-back" onClick={enterFull}><Maximize2/> Back to the video</button><button className="lock-unlock" onClick={()=>setPin('check')}>Parent: unlock</button></div>}</div>}
     {!isFull&&!screenLocked&&pinPad}
   </div>
