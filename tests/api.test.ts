@@ -65,6 +65,9 @@ describe('public API', () => {
 describe('CMS API', () => {
   test('requires sign-in', async () => {
     assert.equal((await call('GET', '/admin/videos')).status, 401)
+    assert.equal((await call('PUT', '/admin/site', {})).status, 401)
+    assert.equal((await call('POST', '/admin/media', { name: 'a', data: 'AAAA' })).status, 401)
+    assert.equal((await call('PATCH', '/admin/categories/Science', { featured: false })).status, 401)
   })
 
   test('rejects a wrong password, accepts the right one', async () => {
@@ -124,6 +127,75 @@ describe('CMS API', () => {
     const { json } = await call('GET', '/admin/stats')
     assert.equal(json.totals.shorts, 44)
     assert.ok(json.activity.some((a: any) => a.action === 'video.create'))
+  })
+
+  test('site design: defaults, saving, cleaning bad values, and the public copy', async () => {
+    assert.equal((await call('GET', '/catalog')).json.site.brand.name, 'KIDSTube')
+    const { json } = await call('GET', '/admin/site')
+    assert.equal(json.site.updatedAt, null)
+    assert.equal(json.site.theme.primary, '#7357e8')
+    const site = json.site
+    site.theme.primary = '#FF0000'
+    site.theme.accent = 'red; background:url(x)' // not a colour: falls back
+    site.theme.font = 'Comic Sans MS' // not offered: falls back
+    site.brand.logoUrl = 'javascript:alert(1)' // unsafe link: dropped
+    site.hero.imageUrl = '/api/media/img_abc.png'
+    site.hero.title = 'Hello\nworld'
+    site.texts.searchPlaceholder = 'Find a video'
+    site.home = [{ id: 'hero', type: 'hero' }, { id: 'hero2', type: 'hero' }, { id: 'row', type: 'videos', title: 'Space', filter: { by: 'category', value: 'Space' }, limit: 999 }]
+    site.nav = [{ id: 'a', label: 'Space', icon: 'Rocket', target: 'category:Space' }, { id: 'b', label: 'Bad', icon: 'Nope', target: 'https://evil' }]
+    const saved = await call('PUT', '/admin/site', site)
+    assert.equal(saved.status, 200)
+    const s = saved.json.site
+    assert.equal(s.theme.primary, '#ff0000')
+    assert.equal(s.theme.accent, '#ffd45c')
+    assert.equal(s.theme.font, 'Nunito')
+    assert.equal(s.brand.logoUrl, '')
+    assert.equal(s.hero.imageUrl, '/api/media/img_abc.png')
+    assert.equal(s.hero.title, 'Hello\nworld')
+    assert.deepEqual(s.home.map((h: any) => h.id), ['hero', 'row']) // only one banner
+    assert.equal(s.home[1].limit, 48)
+    assert.equal(s.nav[1].icon, 'Sparkles')
+    assert.equal(s.nav[1].target, 'home')
+    assert.ok(s.updatedAt)
+    const pub = (await call('GET', '/catalog')).json
+    assert.equal(pub.site.texts.searchPlaceholder, 'Find a video')
+    assert.equal((await call('GET', '/site')).json.theme.primary, '#ff0000')
+    assert.equal((await call('GET', '/admin/stats')).json.activity[0].action, 'site.update')
+  })
+
+  test('category look: icon, colour, tile and order', async () => {
+    const info = (await call('GET', '/catalog')).json.categoryInfo
+    assert.equal(info.find((c: any) => c.name === 'Science').icon, 'FlaskConical')
+    assert.equal(info.find((c: any) => c.name === 'Science').featured, true)
+    assert.equal((await call('PATCH', '/admin/categories/Science', { icon: 'Rocket', color: '#123ABC', featured: false })).status, 200)
+    assert.equal((await call('PATCH', '/admin/categories/Science', { icon: 'NotAnIcon' })).status, 400)
+    assert.equal((await call('PATCH', '/admin/categories/Science', { color: 'blue' })).status, 400)
+    const names = info.map((c: any) => c.name)
+    assert.equal((await call('POST', '/admin/categories/order', { names: ['Space', ...names.filter((n: string) => n !== 'Space')] })).status, 200)
+    const after = (await call('GET', '/catalog')).json
+    assert.equal(after.categories[0], 'Space')
+    const sci = after.categoryInfo.find((c: any) => c.name === 'Science')
+    assert.deepEqual([sci.icon, sci.color, sci.featured], ['Rocket', '#123abc', false])
+  })
+
+  test('media library: uploads real images only, serves them, deletes them', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+    const up = await call('POST', '/admin/media', { name: 'dot.png', data: `data:image/png;base64,${png.toString('base64')}` })
+    assert.equal(up.status, 201)
+    assert.match(up.json.url, /^\/api\/media\/img_.+\.png$/)
+    const res = await app.request(up.json.url)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('content-type'), 'image/png')
+    assert.match(res.headers.get('content-security-policy') ?? '', /sandbox/)
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), png)
+    // an SVG (could carry script) and a file pretending to be a PNG are refused
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString('base64')
+    assert.equal((await call('POST', '/admin/media', { name: 'x.svg', data: svg })).status, 400)
+    assert.equal((await call('POST', '/admin/media', { name: 'fake.png', data: Buffer.from('hello world').toString('base64') })).status, 400)
+    assert.equal((await call('GET', '/admin/media')).json.media.length, 1)
+    assert.equal((await call('DELETE', `/admin/media/${up.json.id}`)).status, 200)
+    assert.equal((await app.request(up.json.url)).status, 404)
   })
 
   test('logout ends the session', async () => {

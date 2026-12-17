@@ -1,6 +1,8 @@
 // CMS API. Every route except /login needs a signed-in admin (HttpOnly session cookie).
 import { AGES, HOME_ROWS, SOURCE_LABELS, embedUrl, parseVideoLink, thumbnailUrl, watchUrl, type Kind, type ParsedLink } from '../../shared/catalog.js'
+import { ICON_NAMES, type IconName } from '../../shared/site.js'
 import type { Db } from '../db.js'
+import { loadCategoryInfo } from '../site.js'
 import { audit, body, clearSessionCookie, clientKey, fail, int, requireAdmin, router, sessionToken, setSessionCookie, str, toItem } from '../http.js'
 import { clearFailures, createAdminSession, deleteAdminSession, lockedFor, newId, recordFailure, verifySecret } from '../security.js'
 
@@ -300,7 +302,8 @@ admin.get('/categories', async (c) => {
     `select c.name, c.sort_order as "sortOrder", count(v.id)::int as videos
      from categories c left join videos v on v.category = c.name group by c.name order by c.sort_order, c.name`,
   )
-  return c.json({ categories: rows })
+  const looks = new Map((await loadCategoryInfo(c.get('db'))).map((i) => [i.name, i]))
+  return c.json({ categories: rows.map((r) => ({ ...r, ...looks.get(r.name) })) })
 })
 
 admin.post('/categories', async (c) => {
@@ -315,18 +318,56 @@ admin.post('/categories', async (c) => {
   return c.json({ name }, 201)
 })
 
+/** Body: any of { name, icon, color, featured }. */
 admin.patch('/categories/:name', async (c) => {
   const me = await requireAdmin(c)
   const db = c.get('db')
   const oldName = c.req.param('name')
-  const name = str((await body(c)).name, 60)
-  if (!name) fail(400, 'Enter a category name.')
-  const [clash] = await db.query('select 1 from categories where lower(name) = lower($1) and name <> $2', [name, oldName])
-  if (clash) fail(409, 'That category already exists.')
-  const [row] = await db.query('update categories set name = $1 where name = $2 returning name', [name, oldName])
-  if (!row) fail(404, 'Category not found.')
-  await audit(db, me.email, 'category.rename', name, { from: oldName })
+  const input = await body(c)
+  const [current] = await db.query('select name from categories where name = $1', [oldName])
+  if (!current) fail(404, 'Category not found.')
+  const sets: string[] = []
+  const params: unknown[] = []
+  const set = (column: string, value: unknown) => {
+    params.push(value)
+    sets.push(`${column} = $${params.length}`)
+  }
+  let name = oldName
+  if (input.name !== undefined) {
+    name = str(input.name, 60)
+    if (!name) fail(400, 'Enter a category name.')
+    const [clash] = await db.query('select 1 from categories where lower(name) = lower($1) and name <> $2', [name, oldName])
+    if (clash) fail(409, 'That category already exists.')
+    if (name !== oldName) set('name', name)
+  }
+  if (input.icon !== undefined) {
+    if (!ICON_NAMES.includes(input.icon as IconName)) fail(400, 'Pick one of the listed icons.')
+    set('icon', input.icon)
+  }
+  if (input.color !== undefined) {
+    if (typeof input.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(input.color)) fail(400, 'Colour must look like #a1b2c3.')
+    set('color', input.color.toLowerCase())
+  }
+  if (input.featured !== undefined) set('featured', input.featured === true)
+  if (sets.length) {
+    params.push(oldName)
+    await db.query(`update categories set ${sets.join(', ')} where name = $${params.length}`, params)
+  }
+  await audit(db, me.email, name !== oldName ? 'category.rename' : 'category.update', name, { from: oldName, fields: Object.keys(input) })
   return c.json({ name })
+})
+
+/** Body: { names: [...] } in the new order. */
+admin.post('/categories/order', async (c) => {
+  const me = await requireAdmin(c)
+  const db = c.get('db')
+  const names = (await body(c)).names
+  if (!Array.isArray(names) || !names.every((n) => typeof n === 'string')) fail(400, 'Send the category names in order.')
+  await db.transaction(async (tx) => {
+    for (const [i, n] of (names as string[]).slice(0, 500).entries()) await tx.query('update categories set sort_order = $1 where name = $2', [i, n])
+  })
+  await audit(db, me.email, 'category.reorder', null)
+  return c.json({ ok: true })
 })
 
 admin.delete('/categories/:name', async (c) => {

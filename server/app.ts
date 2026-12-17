@@ -4,6 +4,7 @@ import { secureHeaders } from 'hono/secure-headers'
 import { getDb, type Db } from './db.js'
 import type { Env } from './http.js'
 import { admin } from './routes/admin.js'
+import { design } from './routes/design.js'
 import { publicApi } from './routes/public.js'
 
 export function createApp(dbProvider: () => Promise<Db> = getDb) {
@@ -30,6 +31,7 @@ export function createApp(dbProvider: () => Promise<Db> = getDb) {
 
   app.route('/', publicApi)
   app.route('/admin', admin)
+  app.route('/admin', design)
 
   app.notFound((c) => c.json({ error: 'Not found.' }, 404))
   app.onError((err, c) => {
