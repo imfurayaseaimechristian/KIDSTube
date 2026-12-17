@@ -190,7 +190,7 @@ function YouTubeShortPlayer({short,soundOn,setSoundOn}:{short:Short;soundOn:bool
 function ShortsView({device,startId}:{device:'desktop'|'tablet'|'mobile';startId:string|null}){
   const shared=useShared()
   const {addWatchTime}=shared
-  const allowed=shared.shorts.filter(v=>shared.approvedVideos.includes(v.id)&&shared.allowedCategories.includes(v.category)&&(shared.ageRestriction==='All'||v.age===shared.ageRestriction))
+  const allowed=shared.shorts.filter(v=>shared.approvedVideos.includes(v.id)&&shared.allowedCategories.includes(v.category)&&(shared.ageRestriction==='All'||v.age===shared.ageRestriction)&&(shared.age==='All'||v.age===shared.age))
   const allowedKey=allowed.map(v=>v.id).join()
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const feed=useMemo(()=>interleaveByCategory(allowed),[allowedKey])
@@ -260,7 +260,7 @@ function ShortsView({device,startId}:{device:'desktop'|'tablet'|'mobile';startId
 /** A row of shorts. `offset` starts later in the feed, so repeated rows show different shorts. */
 function ShortsShelf({onOpen,section,offset=0}:{onOpen:(id:string)=>void;section:HomeSection;offset?:number}){
   const shared=useShared()
-  const allowed=shared.shorts.filter(v=>shared.approvedVideos.includes(v.id)&&shared.allowedCategories.includes(v.category)&&(shared.ageRestriction==='All'||v.age===shared.ageRestriction))
+  const allowed=shared.shorts.filter(v=>shared.approvedVideos.includes(v.id)&&shared.allowedCategories.includes(v.category)&&(shared.ageRestriction==='All'||v.age===shared.ageRestriction)&&(shared.age==='All'||v.age===shared.age))
   if(!allowed.length) return null
   return <section className="video-section shorts-shelf"><div className="section-heading"><div>{section.eyebrow&&<p className="eyebrow">{section.eyebrow}</p>}<h2><Clapperboard/> {section.title}</h2></div><button className="see-all" onClick={()=>onOpen(allowed[0].id)}>{shared.site.texts.shortsButton} <ChevronRight/></button></div><div className="shorts-shelf-row">{(()=>{const all=interleaveByCategory(allowed),start=offset%all.length;return [...all.slice(start),...all.slice(0,start)].slice(0,section.limit)})().map(short=><button key={short.id} className="short-card" onClick={()=>onOpen(short.id)}><ShortThumb short={short}/><span className="short-card-tag">{short.category}</span><strong>{short.title}</strong></button>)}</div></section>
 }
@@ -331,7 +331,7 @@ function AppShell({device}: {device:'desktop'|'tablet'|'mobile'}){
     (!search||v.title.toLowerCase().includes(search.toLowerCase()))
   ),[videos,activeNav,activeCategory,age,search,favorites,history,approvedVideos,allowedCategories,ageRestriction])
   const browseVideos=filtered
-  const accessible=videos.filter(v=>approvedVideos.includes(v.id)&&allowedCategories.includes(v.category)&&(ageRestriction==='All'||v.age===ageRestriction))
+  const accessible=videos.filter(v=>approvedVideos.includes(v.id)&&allowedCategories.includes(v.category)&&(ageRestriction==='All'||v.age===ageRestriction)&&(age==='All'||v.age===age))
   const featuredVideo=accessible.find(v=>v.dbId===site.hero.videoId)??accessible.find(v=>v.category==='Space')??accessible[0]
   const watched=history.map(id=>accessible.find(v=>v.id===id)).filter((v):v is Video=>Boolean(v))
   const selectVideo=(video:Video)=>{
@@ -445,7 +445,7 @@ function Hero({onPlay}:{onPlay:()=>void}){
 function ExplorePage({videos,selectVideo,favorites,toggleFavorite,setCategory}:{videos:Video[];selectVideo:(video:Video)=>void;favorites:string[];toggleFavorite:(id:string)=>void;setCategory:(category:string)=>void}){
   const shared=useShared()
   const tx=shared.site.texts
-  const accessible=videos.filter(v=>shared.approvedVideos.includes(v.id)&&shared.allowedCategories.includes(v.category)&&(shared.ageRestriction==='All'||v.age===shared.ageRestriction))
+  const accessible=videos.filter(v=>shared.approvedVideos.includes(v.id)&&shared.allowedCategories.includes(v.category)&&(shared.ageRestriction==='All'||v.age===shared.ageRestriction)&&(shared.age==='All'||v.age===shared.age))
   const visibleCategories=shared.categoryInfo.filter(c=>c.featured&&shared.allowedCategories.includes(c.name))
   return <section className="explore-page">
     <div className="explore-hero"><div><p>{tx.exploreEyebrow}</p><h1>{tx.exploreTitle}</h1><span>{tx.exploreSubtitle}</span></div><div className="explore-orbit"><Telescope/></div></div>

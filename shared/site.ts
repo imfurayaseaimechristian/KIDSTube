@@ -129,7 +129,7 @@ export const DEFAULT_SITE: SiteSettings = {
   announcement: { text: '', link: '', color: '#fff1c9', textColor: '#6d5a20' },
   home: [
     section('announcement', 'announcement', 'Announcement', ''),
-    section('hero', 'hero', 'Featured banner', ''),
+    section('hero', 'hero', 'Featured banner', '', undefined, 12, false), // hidden; switch on in the CMS
     section('shorts', 'shorts', 'Shorts', 'Quick and fun', undefined, 10),
     section('continue', 'continue', 'Continue watching', 'Made for curious minds'),
     section('popular', 'videos', 'Popular videos', 'Made for curious minds', { by: 'homeRow', value: 'popular' }),
