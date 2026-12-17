@@ -39,6 +39,27 @@ create table if not exists seed_batches (
   applied_at  timestamptz not null default now()
 );
 
+-- v3: the CMS edits the site's look and wording, and keeps uploaded images
+alter table categories add column if not exists icon text;
+alter table categories add column if not exists color text;
+alter table categories add column if not exists featured boolean not null default false;
+
+create table if not exists site_settings (
+  id          text primary key,
+  value       jsonb not null,
+  updated_at  timestamptz not null default now(),
+  updated_by  text
+);
+
+create table if not exists media (
+  id          text primary key,
+  name        text not null,
+  mime        text not null,
+  size        int not null,
+  data        bytea not null,
+  created_at  timestamptz not null default now()
+);
+
 create table if not exists admins (
   id             text primary key,
   email          text not null unique,

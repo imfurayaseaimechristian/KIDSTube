@@ -1,4 +1,5 @@
 import { SEED_CATALOG, otherPlatformItems, type CatalogItem } from '../shared/catalog.js'
+import { CATEGORY_STYLE_DEFAULTS, FEATURED_CATEGORY_DEFAULTS } from '../shared/site.js'
 import type { Db } from './db.js'
 import { hashSecret, newId, verifySecret } from './security.js'
 
@@ -25,6 +26,16 @@ const BATCHES: { name: string; apply: (db: Db) => Promise<void> }[] = [
     },
   },
   { name: 'v2-more-platforms', apply: (db) => insertItems(db, otherPlatformItems()) },
+  {
+    // icons, colours and the tiles shown on the home and Explore pages
+    name: 'v3-category-style',
+    apply: async (db) => {
+      for (const [name, style] of Object.entries(CATEGORY_STYLE_DEFAULTS))
+        await db.query('update categories set icon = coalesce(icon, $2), color = coalesce(color, $3), featured = featured or $4 where name = $1', [
+          name, style.icon, style.color, FEATURED_CATEGORY_DEFAULTS.includes(name),
+        ])
+    },
+  },
 ]
 
 export async function seedDatabase(db: Db) {

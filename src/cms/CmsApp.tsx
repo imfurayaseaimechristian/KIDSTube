@@ -1,15 +1,19 @@
 // KIDSTube CMS: manage the videos, shorts and categories the app shows.
 // Served at /cms. Talks to the API under /api/admin (session cookie).
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
-  Clapperboard, ExternalLink, FolderTree, LayoutDashboard, LogOut, Pencil, Plus, RefreshCw, Search, Trash2, Tv, X,
+  ArrowDown, ArrowUp, Clapperboard, ExternalLink, FolderTree, Image, LayoutDashboard, LogOut, Paintbrush, Pencil, Plus, RefreshCw, Search, Trash2, Tv, X,
 } from 'lucide-react'
 import { AGES, HOME_ROWS, HOME_ROW_LABELS, SOURCES, SOURCE_LABELS, type Age, type CatalogItem, type HomeRow, type Kind, type Status } from '../../shared/catalog'
+import { ICON_NAMES, type IconName } from '../../shared/site'
+import { ICONS } from '../icons'
+import { ApiError, api } from './api'
+import { MediaLibrary, SiteDesign } from './SiteDesign'
 import './cms.css'
 
 type Admin = { email: string; name: string }
-type Section = 'dashboard' | 'video' | 'short' | 'categories'
-type CategoryRow = { name: string; sortOrder: number; videos: number }
+type Section = 'dashboard' | 'video' | 'short' | 'categories' | 'design' | 'media'
+type CategoryRow = { name: string; sortOrder: number; videos: number; icon: IconName; color: string; featured: boolean }
 type Stats = {
   totals: Record<'videos' | 'shorts' | 'drafts' | 'categories', number>
   bySource: { source: CatalogItem['source']; total: number }[]
@@ -17,29 +21,17 @@ type Stats = {
   activity: { actor: string; action: string; target: string | null; details: Record<string, unknown>; created_at: string }[]
 }
 
-class ApiError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
-async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const res = await fetch(`/api/admin${path}`, {
-    method: init.method ?? 'GET',
-    headers: init.body === undefined ? undefined : { 'content-type': 'application/json' },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    credentials: 'same-origin',
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? `Request failed (${res.status})`)
-  return data as T
-}
-
 export default function CmsApp() {
   const [admin, setAdmin] = useState<Admin | null | undefined>(undefined)
-  const [section, setSection] = useState<Section>('dashboard')
+  const [section, setSectionRaw] = useState<Section>('dashboard')
+  // Site design keeps unpublished edits in memory; ask before leaving it.
+  const designDirty = useRef(false)
+  const setDirty = useCallback((dirty: boolean) => { designDirty.current = dirty }, [])
+  const setSection = useCallback((next: Section) => {
+    if (designDirty.current && next !== 'design' && !window.confirm('You have unpublished design changes. Leave and lose them?')) return
+    designDirty.current = false
+    setSectionRaw(next)
+  }, [])
 
   useEffect(() => {
     api<{ admin: Admin }>('/me').then((r) => setAdmin(r.admin)).catch(() => setAdmin(null))
@@ -58,12 +50,14 @@ export default function CmsApp() {
     ['video', 'Videos', <Tv key="v" />],
     ['short', 'Shorts & reels', <Clapperboard key="s" />],
     ['categories', 'Categories', <FolderTree key="c" />],
+    ['design', 'Site design', <Paintbrush key="p" />],
+    ['media', 'Media library', <Image key="m" />],
   ]
   return (
     <div className="cms-root">
       <aside className="cms-side">
         <a className="cms-brand" href="/"><img src="/kidstube-logo.png" alt="KIDSTube" /><span>CMS</span></a>
-        <nav>{nav.map(([id, label, icon]) => <button key={id} className={section === id ? 'active' : ''} onClick={() => setSection(id)}>{icon}<span>{label}</span></button>)}</nav>
+        <nav>{nav.map(([id, label, icon]) => <button key={id} className={`${section === id ? 'active' : ''}${id === 'design' ? ' cms-nav-gap' : ''}`} onClick={() => setSection(id)}>{icon}<span>{label}</span></button>)}</nav>
         <div className="cms-side-foot">
           <div className="cms-me"><strong>{admin.name}</strong><span>{admin.email}</span></div>
           <button onClick={async () => { await api('/logout', { method: 'POST' }).catch(() => {}); setAdmin(null) }}><LogOut /> Sign out</button>
@@ -73,6 +67,8 @@ export default function CmsApp() {
         {section === 'dashboard' && <Dashboard onAuthError={onAuthError} go={setSection} />}
         {(section === 'video' || section === 'short') && <ContentList key={section} kind={section} onAuthError={onAuthError} />}
         {section === 'categories' && <Categories onAuthError={onAuthError} />}
+        {section === 'design' && <SiteDesign onAuthError={onAuthError} setDirty={setDirty} />}
+        {section === 'media' && <MediaLibrary onAuthError={onAuthError} />}
       </main>
     </div>
   )
@@ -102,7 +98,7 @@ function Login({ onSignedIn }: { onSignedIn: (admin: Admin) => void }) {
       <form className="cms-login" onSubmit={submit}>
         <img src="/kidstube-logo.png" alt="KIDSTube" />
         <h1>Content manager</h1>
-        <p>Sign in to manage KIDSTube videos, shorts and categories.</p>
+        <p>Sign in to manage KIDSTube's videos, pages and design.</p>
         <label>Email<input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
         <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
         {error && <div className="cms-error">{error}</div>}
@@ -118,6 +114,8 @@ function Login({ onSignedIn }: { onSignedIn: (admin: Admin) => void }) {
 const ACTION_LABELS: Record<string, string> = {
   login: 'signed in', 'video.create': 'added', 'video.update': 'edited', 'video.delete': 'deleted',
   'category.create': 'added category', 'category.rename': 'renamed category', 'category.delete': 'deleted category',
+  'category.update': 'restyled category', 'category.reorder': 'reordered categories',
+  'site.update': 'changed the site design', 'media.upload': 'uploaded picture', 'media.delete': 'deleted picture',
 }
 
 function Dashboard({ onAuthError, go }: { onAuthError: (e: unknown) => void; go: (s: Section) => void }) {
@@ -158,7 +156,7 @@ function Dashboard({ onAuthError, go }: { onAuthError: (e: unknown) => void; go:
             {stats.activity.map((a, i) => (
               <li key={i}>
                 <strong>{a.actor}</strong> {ACTION_LABELS[a.action] ?? a.action}{' '}
-                {typeof a.details.title === 'string' ? `“${a.details.title}”` : a.target ?? ''}
+                {typeof a.details.title === 'string' ? `“${a.details.title}”` : Array.isArray(a.details.parts) && a.details.parts.length ? `(${(a.details.parts as string[]).join(', ')})` : a.target ?? ''}
                 <time>{new Date(a.created_at).toLocaleString()}</time>
               </li>
             ))}
@@ -413,7 +411,22 @@ function Categories({ onAuthError }: { onAuthError: (e: unknown) => void }) {
     } catch (e) {
       onAuthError(e)
       setError((e as Error).message)
+      load()
     }
+  }
+  // Show the change at once, then save it.
+  const restyle = (c: CategoryRow, value: Partial<Pick<CategoryRow, 'icon' | 'color' | 'featured'>>) => {
+    setRows((prev) => prev?.map((r) => (r.name === c.name ? { ...r, ...value } : r)) ?? null)
+    run(() => api(`/categories/${encodeURIComponent(c.name)}`, { method: 'PATCH', body: value }))
+  }
+  const reorder = (i: number, delta: number) => {
+    if (!rows) return
+    const next = [...rows]
+    const j = i + delta
+    if (j < 0 || j >= next.length) return
+    ;[next[i], next[j]] = [next[j], next[i]]
+    setRows(next)
+    run(() => api('/categories/order', { method: 'POST', body: { names: next.map((r) => r.name) } }))
   }
   return (
     <>
@@ -422,27 +435,46 @@ function Categories({ onAuthError }: { onAuthError: (e: unknown) => void }) {
         <input className="cms-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="New category name" maxLength={60} />
         <button className="cms-primary" disabled={!name.trim()}><Plus /> Add category</button>
       </form>
+      <p className="cms-muted">The order here is the order of the category buttons in the app. Categories marked “Show as tile” appear as coloured tiles on the home and Explore pages.</p>
       {error && <div className="cms-error">{error}</div>}
       {!rows ? <div className="cms-loading">Loading…</div> : (
-        <div className="cms-cats">
-          {rows.map((c) => (
-            <div className="cms-cat" key={c.name}>
-              {renaming?.from === c.name ? (
-                <form onSubmit={(e) => { e.preventDefault(); run(async () => { await api(`/categories/${encodeURIComponent(c.name)}`, { method: 'PATCH', body: { name: renaming.to } }); setRenaming(null) }) }}>
-                  <input className="cms-input" autoFocus value={renaming.to} onChange={(e) => setRenaming({ from: c.name, to: e.target.value })} />
-                  <button className="cms-primary">Save</button><button type="button" className="cms-ghost" onClick={() => setRenaming(null)}>Cancel</button>
-                </form>
-              ) : (
-                <>
-                  <strong>{c.name}</strong><span>{c.videos} item{c.videos === 1 ? '' : 's'}</span>
-                  <div className="cms-row-actions">
-                    <button onClick={() => setRenaming({ from: c.name, to: c.name })} aria-label="Rename"><Pencil /></button>
-                    <button disabled={c.videos > 0} title={c.videos > 0 ? 'Move or delete its videos first' : 'Delete'} onClick={() => window.confirm(`Delete category “${c.name}”?`) && run(() => api(`/categories/${encodeURIComponent(c.name)}`, { method: 'DELETE' }))} aria-label="Delete"><Trash2 /></button>
-                  </div>
-                </>
-              )}
-            </div>
-          ))}
+        <div className="cms-table-wrap">
+          <table className="cms-table cms-cat-table">
+            <thead><tr><th>Tile</th><th>Name</th><th>Icon</th><th>Colour</th><th>Show as tile</th><th /></tr></thead>
+            <tbody>
+              {rows.map((c, i) => {
+                const Icon = ICONS[c.icon] ?? ICONS.Sparkles
+                return (
+                  <tr key={c.name}>
+                    <td><span className="cms-cat-tile" style={{ background: c.color }}><Icon /></span></td>
+                    <td>
+                      {renaming?.from === c.name ? (
+                        <form className="cms-inline-form" onSubmit={(e) => { e.preventDefault(); run(async () => { await api(`/categories/${encodeURIComponent(c.name)}`, { method: 'PATCH', body: { name: renaming.to } }); setRenaming(null) }) }}>
+                          <input className="cms-input" autoFocus value={renaming.to} onChange={(e) => setRenaming({ from: c.name, to: e.target.value })} />
+                          <button className="cms-primary">Save</button><button type="button" className="cms-ghost" onClick={() => setRenaming(null)}>Cancel</button>
+                        </form>
+                      ) : <><strong>{c.name}</strong><span className="cms-muted"> · {c.videos} item{c.videos === 1 ? '' : 's'}</span></>}
+                    </td>
+                    <td>
+                      <select value={c.icon} onChange={(e) => restyle(c, { icon: e.target.value as IconName })} aria-label="Icon">
+                        {ICON_NAMES.map((n) => <option key={n} value={n}>{n.replace(/\d+$/, '').replace(/([a-z])([A-Z])/g, '$1 $2')}</option>)}
+                      </select>
+                    </td>
+                    <td><input type="color" className="cms-color-input" value={c.color} onChange={(e) => setRows((prev) => prev?.map((r) => (r.name === c.name ? { ...r, color: e.target.value } : r)) ?? null)} onBlur={(e) => restyle(c, { color: e.target.value })} aria-label="Colour" /></td>
+                    <td><input type="checkbox" checked={c.featured} onChange={(e) => restyle(c, { featured: e.target.checked })} aria-label="Show as tile" /></td>
+                    <td>
+                      <div className="cms-row-actions">
+                        <button onClick={() => reorder(i, -1)} disabled={i === 0} aria-label="Move up"><ArrowUp /></button>
+                        <button onClick={() => reorder(i, 1)} disabled={i === rows.length - 1} aria-label="Move down"><ArrowDown /></button>
+                        <button onClick={() => setRenaming({ from: c.name, to: c.name })} aria-label="Rename"><Pencil /></button>
+                        <button disabled={c.videos > 0} title={c.videos > 0 ? 'Move or delete its videos first' : 'Delete'} onClick={() => window.confirm(`Delete category “${c.name}”?`) && run(() => api(`/categories/${encodeURIComponent(c.name)}`, { method: 'DELETE' }))} aria-label="Delete"><Trash2 /></button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         </div>
       )}
     </>
