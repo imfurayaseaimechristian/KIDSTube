@@ -362,3 +362,13 @@ body{background:var(--kt-surface);color:var(--kt-text)}
 .lock-back svg{width:18px}
 .lock-unlock{background:none;color:#c9cbe0;font-weight:800;text-decoration:underline}
 .pin-change{height:32px;padding:0 12px;border-radius:999px;background:var(--kt-primary);color:#fff;font-weight:800;font-size:12px}
+
+/* Phones: the playing video sits at the very top of the screen, with a small back button on it */
+.watch-shell.mobile .watch-top{display:none}
+.watch-shell.mobile .watch-content{height:100%}
+.player-back{position:absolute;top:10px;left:10px;z-index:8;width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;display:grid;place-items:center;backdrop-filter:blur(4px)}
+.player-back svg{width:22px;height:22px}
+.watch-main .player{position:sticky}
+/* Phones: shorts rows show 4 shorts, two on top and two below */
+.app-shell.mobile .shorts-shelf-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;overflow:visible;padding:4px 0 6px}
+.app-shell.mobile .shorts-shelf-row .short-card{width:auto;height:auto;aspect-ratio:9/15}
