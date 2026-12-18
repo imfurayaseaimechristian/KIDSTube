@@ -5,6 +5,7 @@ import { getDb, type Db } from './db.js'
 import type { Env } from './http.js'
 import { admin } from './routes/admin.js'
 import { design } from './routes/design.js'
+import { pinReset } from './routes/pinReset.js'
 import { publicApi } from './routes/public.js'
 
 export function createApp(dbProvider: () => Promise<Db> = getDb) {
@@ -30,6 +31,7 @@ export function createApp(dbProvider: () => Promise<Db> = getDb) {
   })
 
   app.route('/', publicApi)
+  app.route('/pin-reset', pinReset)
   app.route('/admin', admin)
   app.route('/admin', design)
 
