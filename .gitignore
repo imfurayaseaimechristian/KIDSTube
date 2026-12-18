@@ -28,3 +28,7 @@ dist-ssr
 .env.*
 !.env.example
 .data
+
+# Android test app build output
+android/build
+android/test-key.jks

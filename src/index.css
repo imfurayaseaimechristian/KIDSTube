@@ -372,3 +372,61 @@ body{background:var(--kt-surface);color:var(--kt-text)}
 /* Phones: shorts rows show 4 shorts, two on top and two below */
 .app-shell.mobile .shorts-shelf-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;overflow:visible;padding:4px 0 6px}
 .app-shell.mobile .shorts-shelf-row .short-card{width:auto;height:auto;aspect-ratio:9/15}
+/* KIDSTube video player (src/YouTubePlayer.tsx). The YouTube frame is taller than the visible
+   16:9 box, so YouTube's title strip and logo fall outside it; the cover takes every tap. */
+.player:not(.reel){container-type:size}
+.kt-player{position:absolute;inset:0;background:#000;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+.yt-stage{position:absolute;left:50%;top:50%;width:min(100cqw,calc(100cqh*16/9));aspect-ratio:16/9;transform:translate(-50%,-50%);overflow:hidden;background:#000}
+.yt-stage iframe{position:absolute;left:0;top:-90px;width:100%!important;height:calc(100% + 180px)!important;border:0;pointer-events:none}
+.yt-stage.plain iframe{top:0;height:100%!important;pointer-events:auto}
+.yt-poster{position:absolute;inset:0;z-index:1;display:grid;place-items:center;background:#000}
+.yt-poster img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.85}
+.yt-spinner{position:relative;width:52px;height:52px;border-radius:50%;border:5px solid rgba(255,255,255,.3);border-top-color:#fff;animation:kt-spin .8s linear infinite}
+.yt-spinner.floating{position:absolute;left:50%;top:50%;margin:-26px 0 0 -26px;z-index:3;pointer-events:none}
+@keyframes kt-spin{to{transform:rotate(360deg)}}
+.yt-cover{position:absolute;inset:0;z-index:2;display:block;width:100%;height:100%;padding:0;border:0;border-radius:0;background:transparent;cursor:pointer;transition:background .25s}
+.kt-player.controls-on .yt-cover{background:linear-gradient(to top,rgba(0,0,0,.6),transparent 40%)}
+.kt-player.paused .yt-cover,.kt-player.ended .yt-cover{background:rgba(0,0,0,.5)}
+.yt-center{position:absolute;left:50%;top:50%;z-index:3;width:72px;height:72px;margin:-36px 0 0 -36px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center}
+.yt-center svg{width:32px;height:32px}
+.yt-sound{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:4;height:40px;padding:0 16px;border-radius:999px;background:var(--kt-primary);color:#fff;font-weight:900;font-size:13px;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.yt-sound svg{width:18px;height:18px}
+.yt-bar{position:absolute;left:0;right:0;bottom:0;z-index:4;display:flex;align-items:center;gap:8px;padding:8px 10px;color:#fff;transition:opacity .25s}
+.yt-bar.hidden{opacity:0;pointer-events:none}
+.yt-bar.slim{left:auto;bottom:auto;top:8px}
+.yt-bar button{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:#fff;background:rgba(0,0,0,.4)}
+.yt-bar button svg{width:20px;height:20px}
+.yt-bar .yt-lock.locked{background:var(--kt-primary)}
+.yt-time{flex:none;font-size:12px;font-weight:800;font-variant-numeric:tabular-nums;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+.yt-seek{flex:1;min-width:40px;height:6px;margin:0;-webkit-appearance:none;appearance:none;border-radius:3px;background:linear-gradient(to right,var(--kt-accent) var(--progress),rgba(255,255,255,.35) var(--progress));cursor:pointer}
+.yt-seek::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.yt-seek::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#fff;border:0}
+.watch-shell.mobile .player:not(.is-full) .yt-bar{gap:6px;padding:6px 8px}
+.watch-shell.mobile .player:not(.is-full) .yt-bar button{width:34px;height:34px}
+.watch-shell.mobile .player:not(.is-full) .yt-time{font-size:11px}
+.completion-next{margin:12px 0 0!important;font-size:12px!important;font-weight:900;letter-spacing:.06em;text-transform:uppercase}
+.screen-lock-card .pin-pad{position:static;inset:auto;background:none;padding:0}
+.screen-lock-card{max-height:100dvh;overflow:auto}
+/* Forgot PIN and secret question (src/ScreenLock.tsx) */
+.pin-forgot{margin-top:4px;background:none;color:#c9cbe0;font-size:13px;font-weight:800;text-decoration:underline}
+.pin-form{width:min(100%,380px);display:flex;flex-direction:column;align-items:stretch;gap:10px;text-align:center}
+.pin-form>svg{align-self:center;width:30px;height:30px;color:var(--kt-accent)}
+.pin-form h2{margin:0;font-size:20px;color:#fff}
+.pin-form p{margin:0;font-size:13px;color:#c9cbe0}
+.pin-form .pin-help{font-size:12px;line-height:1.45;text-align:left}
+.pin-form .pin-message{min-height:18px;color:#ffb4b4}
+.pin-question{font-size:16px;font-weight:900;color:#fff}
+.pin-form input,.pin-form select{height:46px;border-radius:12px;border:2px solid rgba(255,255,255,.2);background:rgba(255,255,255,.1);color:#fff;padding:0 12px;font-size:16px;font-family:inherit}
+.pin-form select option{color:#20243a}
+.pin-form input::placeholder{color:rgba(255,255,255,.55)}
+.pin-form input:focus,.pin-form select:focus{outline:none;border-color:var(--kt-accent)}
+.pin-form-buttons{display:flex;gap:10px;justify-content:center}
+.pin-form-buttons button{flex:1;height:46px;border-radius:999px;background:var(--kt-primary);color:#fff;font-weight:900;font-size:14px}
+.pin-form-buttons button:disabled{opacity:.55}
+.pin-form-buttons .pin-secondary{background:rgba(255,255,255,.14)}
+.pin-form .pin-alt{display:inline-flex;align-items:center;justify-content:center;gap:6px;align-self:center;margin-top:10px}
+.pin-form .pin-alt svg{width:15px;height:15px;margin:0}
+.pin-form .pin-alt:disabled{opacity:.5}
+.pin-form input.pin-code{text-align:center;font-size:26px;font-weight:800;letter-spacing:8px}
+.pin-form input.pin-code::placeholder{font-size:16px;font-weight:600;letter-spacing:normal}
+.pin-form .pin-message.pin-ok{color:#8ee6a8}

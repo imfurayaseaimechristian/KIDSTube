@@ -5,11 +5,12 @@ import {
   ShieldCheck, Sparkles, UserRound, X, Lock, Minimize2,
   Telescope, Clapperboard, ChevronUp, ChevronDown, Volume2, VolumeX
 } from 'lucide-react'
-import { PinPad } from './ScreenLock'
-import { hasParentPin } from './parentPin'
+import { EmailForm, PinPad, QuestionForm } from './ScreenLock'
+import { hasParentPin, maskEmail, recoveryEmail, recoveryQuestion } from './parentPin'
 import { CATEGORY_MERGES, SEED_CATALOG, SOURCE_LABELS, mergedInStep, VERTICAL_SOURCES, parseVideoLink, playerUrl, thumbnailUrl, type Age, type Catalog, type CatalogItem, type HomeRow, type Source } from '../shared/catalog'
 import { CATEGORY_STYLE_DEFAULTS, FEATURED_CATEGORY_DEFAULTS, FONTS, normalizeSite, type CategoryInfo, type HomeSection, type NavTarget, type SiteSettings } from '../shared/site'
 import { ICONS } from './icons'
+import { YouTubePlayer, warmUpYouTube, type YouTubePlayerHandle } from './YouTubePlayer'
 
 type Short = { id:string; title:string; channel:string; category:string; age:Age; source:Source; externalId:string; thumbnail:string }
 type Video = { id:string; dbId?:string; title:string; channel:string; duration:string; category:string; age:Age; thumbnail:string; description:string; source?:Source; externalId?:string; via?:string; custom?:boolean; homeRows?:HomeRow[] }
@@ -203,6 +204,18 @@ function reshuffle<T extends {id:string}>(feed:T[],round:number,previous:T|undef
   return list
 }
 
+/**
+ * Counts watching time while the screen is visible. It is saved every 10 seconds (and when
+ * counting stops), not every second: saving re-draws the whole app, and on Android the video
+ * player shares the page's thread, so less work here means smoother videos.
+ */
+function countWatchTime(addWatchTime:(seconds:number)=>void){
+  let pending=0
+  const flush=()=>{if(pending){addWatchTime(pending);pending=0}}
+  const timer=window.setInterval(()=>{if(document.visibilityState==='visible') pending++;if(pending>=10) flush()},1000)
+  return ()=>{window.clearInterval(timer);flush()}
+}
+
 /** The first `count` items of a list that never ends: the list, then again in a new order each round. */
 function endless<T extends {id:string}>(items:T[],count:number):T[]{
   const out:T[]=[]
@@ -293,8 +306,7 @@ function ShortsView({device,startId,onCalm}:{device:'desktop'|'tablet'|'mobile';
   // Shorts loop on their own, so time counts while the Shorts screen is open and visible.
   useEffect(()=>{
     if(timeUp) return
-    const timer=window.setInterval(()=>{if(document.visibilityState==='visible') addWatchTime(1)},1000)
-    return ()=>window.clearInterval(timer)
+    return countWatchTime(addWatchTime)
   },[timeUp,addWatchTime])
 
   if(!current) return <div className="shorts-view empty"><Clapperboard/><h2>{shared.site.texts.shortsEmpty}</h2><p>Ask a parent to allow more categories or ages.</p></div>
@@ -590,32 +602,10 @@ function WatchView({device,video,selectVideo,onBack,favorite,toggleFavorite}:{de
     return ()=>observer.disconnect()
   },[video.id,shown])
 
-  useEffect(()=>{
-    const iframe=document.querySelector<HTMLIFrameElement>(`.watch-shell.${device} .player iframe`)
-    iframe?.contentWindow?.postMessage(JSON.stringify({event:'listening',id:'kidstube'}),'*')
-    iframe?.contentWindow?.postMessage(JSON.stringify({event:'command',func:'addEventListener',args:['onStateChange']}),'*')
-  },[device,video.id])
-
-  useEffect(()=>{
-    const iframe=document.querySelector<HTMLIFrameElement>(`.watch-shell.${device} .player iframe`)
-    if(!iframe?.contentWindow) return
-    iframe.contentWindow.postMessage(JSON.stringify({event:'command',func:shared.playback==='playing'?'playVideo':'pauseVideo',args:[]}),'*')
-  },[shared.playback,device,video.id])
-
-  useEffect(()=>{
-    const receive=(event:MessageEvent)=>{
-      let data:any=event.data
-      if(typeof data==='string'){try{data=JSON.parse(data)}catch{return}}
-      if(data?.event==='onStateChange'){
-        if(data.info===0) shared.setCompleted(true)
-        if(data.info===1) shared.setPlayback('playing')
-        if(data.info===2) shared.setPlayback('paused')
-      }
-      if(data?.event==='infoDelivery'&&typeof data.info?.currentTime==='number') shared.setPlaybackPosition(data.info.currentTime)
-    }
-    window.addEventListener('message',receive)
-    return ()=>window.removeEventListener('message',receive)
-  },[shared])
+  const ytRef=useRef<YouTubePlayerHandle>(null)
+  // The video that YouTube refused to play here (removed, private or not allowed in other sites).
+  const [unplayableId,setUnplayableId]=useState<string|null>(null)
+  const unplayable=unplayableId===video.id
 
   const limitSeconds=(shared.parentMinutes+shared.bonusMinutes)*60
   const timeUp=shared.watchedToday>=limitSeconds
@@ -639,7 +629,18 @@ function WatchView({device,video,selectVideo,onBack,favorite,toggleFavorite}:{de
     else setPageFull(true)
   }
   const exitFull=()=>{setPageFull(false);if(document.fullscreenElement) document.exitFullscreen().catch(()=>{})}
-  const lockScreen=()=>{if(hasParentPin()) setScreenLocked(true); else setPin('create')}
+  // Locking also goes full screen, so the child stays on the video.
+  const lockScreen=()=>{if(!isFull) enterFull(); if(hasParentPin()) setScreenLocked(true); else setPin('create')}
+  // Phone back button (KIDSTube Android app): while locked it asks for the PIN instead of leaving.
+  useEffect(()=>{
+    const w=window as Window&{kidstubeBack?:()=>boolean}
+    w.kidstubeBack=()=>{
+      if(!screenLocked) return false
+      setPin('check')
+      return true
+    }
+    return ()=>{delete w.kidstubeBack}
+  },[screenLocked])
   useEffect(()=>{
     const orientation=screen.orientation as ScreenOrientation&{lock?:(o:string)=>Promise<void>}
     const onChange=()=>{
@@ -654,37 +655,38 @@ function WatchView({device,video,selectVideo,onBack,favorite,toggleFavorite}:{de
   useEffect(()=>{
     // Instagram's player cannot report play/pause, so a reel counts while it is on screen.
     if((!isReel&&playback!=='playing')||timeUp) return
-    const timer=window.setInterval(()=>{if(document.visibilityState==='visible') addWatchTime(1)},1000)
-    return ()=>window.clearInterval(timer)
+    return countWatchTime(addWatchTime)
   },[isReel,playback,timeUp,addWatchTime])
   useEffect(()=>{ if(timeUp&&playback==='playing') setPlayback('paused') },[timeUp,playback,setPlayback])
-  const hello=(iframe:HTMLIFrameElement)=>{
-    iframe.contentWindow?.postMessage(JSON.stringify({event:'listening',id:'kidstube'}),'*')
-    iframe.contentWindow?.postMessage(JSON.stringify({event:'command',func:'addEventListener',args:['onStateChange']}),'*')
-    // Start straight away: the play command sent on click arrives before the player has loaded.
-    if(playback==='playing') iframe.contentWindow?.postMessage(JSON.stringify({event:'command',func:'playVideo',args:[]}),'*')
+  // The next video: same subject first, preferring one not watched lately.
+  const nextVideo=()=>allNext.find(v=>!shared.history.includes(v.id))??allNext[0]
+  const finished=(cannotPlay:boolean)=>{
+    setPlayback('paused')
+    // Parent lock: keep playing related videos, without leaving full screen.
+    if(screenLocked){const next=nextVideo();if(next){selectVideo(next);return}}
+    setUnplayableId(cannotPlay?video.id:null)
+    shared.setCompleted(true)
   }
 
   const replay=()=>{
     shared.setCompleted(false)
     shared.setPlaybackPosition(0)
-    const iframe=document.querySelector<HTMLIFrameElement>(`.watch-shell.${device} .player iframe`)
-    iframe?.contentWindow?.postMessage(JSON.stringify({event:'command',func:'seekTo',args:[0,true]}),'*')
-    iframe?.contentWindow?.postMessage(JSON.stringify({event:'command',func:'playVideo',args:[]}),'*')
+    ytRef.current?.replay()
     shared.setPlayback('playing')
   }
   const backHome=()=>{shared.setSelected(null);shared.setActiveNav('home');shared.setActiveCategory('All');shared.setSearch('');shared.setCompleted(false);shared.setPlayback('paused');onBack()}
   const explore=()=>{shared.setSelected(null);shared.setActiveNav(shared.site.features.explore?'explore':'home');shared.setActiveCategory(video.category);shared.setSearch('');shared.setCompleted(false);shared.setPlayback('paused');onBack()}
 
-  return <div className={`watch-shell ${device}`}><header className="watch-top"><button className="icon-btn" onClick={onBack}><ChevronLeft/></button><Logo/><div className="watch-actions"><button className={favorite?'liked':''} onClick={toggleFavorite}><Heart fill={favorite?'currentColor':'none'}/></button><button onClick={()=>{shared.setSelected(null);shared.setActiveNav(shared.site.features.explore?'explore':'home');shared.setActiveCategory('All');shared.setSearch('')}}><Search/></button><button className="avatar" onClick={()=>{shared.setSelected(null);shared.setActiveNav(shared.site.features.favorites?'favorites':'home')}}>{(shared.site.profile.name.trim()[0]??'A').toUpperCase()}</button></div></header><main className="watch-content"><section className="watch-main"><div ref={playerRef} className={`player${isVertical?' reel':''}${pageFull?' page-full':''}${isFull?' is-full':''}`}>{device==='mobile'&&!isFull&&<button className="player-back" onClick={onBack} aria-label="Back"><ChevronLeft/></button>}{timeUp?null:isReel?<iframe key={video.id} src={playerUrl(source,externalIdOf(video))} title={video.title} allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowFullScreen/>:<iframe src={`https://www.youtube.com/embed/${video.id}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1&iv_load_policy=3&playsinline=1&fs=0`} title={video.title} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen onLoad={e=>hello(e.currentTarget)}/>}
+  return <div className={`watch-shell ${device}`}><header className="watch-top"><button className="icon-btn" onClick={onBack}><ChevronLeft/></button><Logo/><div className="watch-actions"><button className={favorite?'liked':''} onClick={toggleFavorite}><Heart fill={favorite?'currentColor':'none'}/></button><button onClick={()=>{shared.setSelected(null);shared.setActiveNav(shared.site.features.explore?'explore':'home');shared.setActiveCategory('All');shared.setSearch('')}}><Search/></button><button className="avatar" onClick={()=>{shared.setSelected(null);shared.setActiveNav(shared.site.features.favorites?'favorites':'home')}}>{(shared.site.profile.name.trim()[0]??'A').toUpperCase()}</button></div></header><main className="watch-content"><section className="watch-main"><div ref={playerRef} className={`player${isVertical?' reel':''}${pageFull?' page-full':''}${isFull?' is-full':''}`}>{device==='mobile'&&!isFull&&<button className="player-back" onClick={onBack} aria-label="Back"><ChevronLeft/></button>}{timeUp?null:isReel?<iframe key={video.id} src={playerUrl(source,externalIdOf(video))} title={video.title} allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowFullScreen/>:<YouTubePlayer ref={ytRef} videoId={externalIdOf(video)} title={video.title} poster={video.thumbnail||thumbnailUrl('youtube',externalIdOf(video),'video')} isFull={isFull} locked={screenLocked} onToggleFull={isFull?exitFull:enterFull} onLock={lockScreen} onUnlock={()=>setPin('check')} onPlaying={()=>{shared.setCompleted(false);setPlayback('playing')}} onPaused={()=>setPlayback('paused')} onEnded={()=>finished(false)} onError={()=>finished(true)}/>}
     {timeUp&&<div className="completion-screen time-up"><div className="completion-badge">☾</div><p className="completion-kicker">TIME FOR A BREAK</p><h1>{shared.site.texts.breakTitle}</h1><p>You watched {Math.floor(shared.watchedToday/60)} minutes. {shared.site.texts.breakText}</p><div className="completion-actions"><button onClick={backHome}><Home/><span>Back to home</span></button></div></div>}
-    {!timeUp&&shared.completed&&<div className="completion-screen"><div className="confetti c1"></div><div className="confetti c2"></div><div className="confetti c3"></div><div className="completion-badge">★</div><p className="completion-kicker">{shared.site.texts.doneKicker}</p><h1>{shared.site.texts.doneTitle}</h1><p>{shared.site.texts.doneText}</p><div className="completion-actions"><button onClick={replay}>↻ <span>Watch again</span></button><button onClick={backHome}><Home/><span>Back to home</span></button><button onClick={explore}><Compass/><span>Explore more</span></button></div><div className="completion-videos">{curated.slice(0,3).map(v=><button key={v.id} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><span>{v.title}</span></button>)}</div></div>}
-    {isFull&&!screenLocked&&!pin&&<div className="player-tools"><button className="player-lock" onClick={lockScreen}><Lock/><span>Parent lock</span></button><button onClick={exitFull} aria-label="Exit full screen"><Minimize2/></button></div>}
-    {/* Locked: nothing under this layer can be touched; only the small lock opens the PIN pad. */}
-    {screenLocked&&isFull&&!pin&&<div className="screen-shield"><button className="shield-unlock" onClick={()=>setPin('check')} aria-label="Unlock (parent)"><Lock/></button></div>}
+    {!timeUp&&shared.completed&&<div className="completion-screen"><div className="confetti c1"></div><div className="confetti c2"></div><div className="confetti c3"></div><div className="completion-badge">{unplayable?'!':'★'}</div><p className="completion-kicker">{unplayable?'THIS VIDEO CAN’T PLAY HERE':shared.site.texts.doneKicker}</p><h1>{unplayable?'Pick another video':shared.site.texts.doneTitle}</h1>{!unplayable&&<p>{shared.site.texts.doneText}</p>}<div className="completion-actions">{!unplayable&&<button onClick={replay}>↻ <span>Watch again</span></button>}<button onClick={backHome}><Home/><span>Back to home</span></button><button onClick={explore}><Compass/><span>Explore more</span></button></div>{allNext.length>0&&<p className="completion-next">{shared.site.texts.watchNext}</p>}<div className="completion-videos">{allNext.slice(0,4).map(v=><button key={v.id} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><span>{v.title}</span></button>)}</div></div>}
+    {isReel&&!timeUp&&!pin&&!(screenLocked&&isFull)&&<div className="player-tools">{isFull&&!screenLocked&&<button className="player-lock" onClick={lockScreen}><Lock/><span>Parent lock</span></button>}<button onClick={isFull?exitFull:enterFull} aria-label={isFull?'Exit full screen':'Full screen'}>{isFull?<Minimize2/>:<Maximize2/>}</button></div>}
+    {/* Locked reel: nothing under this layer can be touched; only the small lock opens the PIN pad. */}
+    {isReel&&screenLocked&&isFull&&!pin&&<div className="screen-shield"><button className="shield-unlock" onClick={()=>setPin('check')} aria-label="Unlock (parent)"><Lock/></button></div>}
     {isFull&&pinPad}
-  </div><div className="watch-title-row"><h1 title={video.title}>{video.title}</h1><div className="watch-buttons"><button className={favorite?'liked':''} onClick={toggleFavorite} aria-label="Favorite"><Heart fill={favorite?'currentColor':'none'}/></button><button aria-label="Fullscreen" onClick={enterFull}><Maximize2/></button></div></div></section><aside className="related" aria-label={shared.site.texts.watchNext}>{curated.map((v,i)=><button className="related-card" key={`${v.id}-${i}`} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><div><h3>{v.title}</h3><p>{v.channel}</p><span>{v.duration}</span></div></button>)}{allNext.length>0&&<div ref={moreRef} className="related-more" aria-hidden/>}</aside></main>
-    {screenLocked&&!isFull&&<div className="screen-lock-page">{pin?pinPad:<div className="screen-lock-card"><Lock/><h2>Screen locked by a parent</h2><button className="lock-back" onClick={enterFull}><Maximize2/> Back to the video</button><button className="lock-unlock" onClick={()=>setPin('check')}>Parent: unlock</button></div>}</div>}
+  </div><div className="watch-title-row"><h1 title={video.title}>{video.title}</h1><div className="watch-buttons"><button className={favorite?'liked':''} onClick={toggleFavorite} aria-label="Favorite"><Heart fill={favorite?'currentColor':'none'}/></button></div></div></section><aside className="related" aria-label={shared.site.texts.watchNext}>{curated.map((v,i)=><button className="related-card" key={`${v.id}-${i}`} onClick={()=>selectVideo(v)}><Thumbnail video={v}/><div><h3>{v.title}</h3><p>{v.channel}</p><span>{v.duration}</span></div></button>)}{allNext.length>0&&<div ref={moreRef} className="related-more" aria-hidden/>}</aside></main>
+    {/* Left full screen while locked: go back to the video, or a parent types the PIN. */}
+    {screenLocked&&!isFull&&<div className="screen-lock-page"><div className="screen-lock-card"><button className="lock-back" onClick={()=>{setPin(null);enterFull()}}><Play fill="currentColor"/> Back to the video</button><PinPad mode="check" title="Screen locked by a parent" onDone={()=>{setPin(null);setScreenLocked(false)}}/></div></div>}
     {!isFull&&!screenLocked&&pinPad}
   </div>
 }
@@ -698,7 +700,10 @@ function ParentZone({onClose,device}:{onClose:()=>void;device:'desktop'|'tablet'
   const closeParent=()=>{if(!pinStep) onClose()}
   // The parent PIN for the full-screen lock: changing it asks for the old one first.
   const [hasPin,setHasPin]=useState(hasParentPin)
-  const [pinStep,setPinStep]=useState<null|'check'|'create'>(null)
+  // PIN changes and the secret question both ask for the current PIN first.
+  const [pinStep,setPinStep]=useState<null|'check'|'create'|'checkForQuestion'|'question'|'checkForEmail'|'email'>(null)
+  const [hasQuestion,setHasQuestion]=useState(()=>Boolean(recoveryQuestion()))
+  const [email,setEmail]=useState(recoveryEmail)
   const [link,setLink]=useState('')
   const [newTitle,setNewTitle]=useState('')
   const [newCategory,setNewCategory]=useState(shared.categories[0]??'Educational')
@@ -721,9 +726,20 @@ function ParentZone({onClose,device}:{onClose:()=>void;device:'desktop'|'tablet'
   {tab==='overview'&&<div className="parent-scroll"><div className="parent-section lock-section"><div><ShieldCheck/><div><h3>Kids Lock Mode</h3><p>Keep the child inside approved content.</p></div></div><button className={`toggle ${shared.kidsLock?'on':''}`} onClick={()=>shared.setKidsLock(!shared.kidsLock)}><span/></button></div>{shared.kidsLock&&<div className="safe-lock-preview">{shared.site.texts.safeMode}</div>}<div className="parent-section"><h3>Age restrictions</h3><div className="age-options">{(['All','3-5','6-8','9-12'] as const).map(a=><button key={a} className={shared.ageRestriction===a?'active':''} onClick={()=>shared.setAgeRestriction(a)}>{a==='All'?'All ages':a}</button>)}</div></div><div className="parent-section"><h3>Daily screen time</h3><div className="range-row"><span>{minutes} min</span><input type="range" min="15" max="180" step="15" value={minutes} onChange={e=>setMinutes(Number(e.target.value))}/></div><p className="section-help">Watched today: {Math.floor(shared.watchedToday/60)} min{shared.bonusMinutes?` (+${shared.bonusMinutes} min added)`:""}. When the limit is reached, KIDSTube shows a break screen.</p><button className="add-time" onClick={()=>shared.addBonusMinutes(15)}>+15 min today</button></div></div>}
   {tab==='categories'&&<div className="parent-scroll"><div className="parent-section"><h3>Manage Allowed Categories</h3><p className="section-help">Choose exactly what appears in the child interface.</p><div className="category-switches">{shared.categories.map(category=><label key={category}><span>{category}</span><input type="checkbox" checked={shared.allowedCategories.includes(category)} onChange={()=>shared.toggleAllowedCategory(category)}/><i/></label>)}</div></div></div>}
   {tab==='videos'&&<div className="parent-scroll"><div className="manage-videos"><div className="add-video"><h3>Add a video</h3><p className="section-help">Paste a link from YouTube, Instagram, TikTok, Vimeo or Dailymotion. Only public videos that allow embedding will play.</p><input value={link} onChange={e=>{setLink(e.target.value);setAddMessage('')}} placeholder="https://www.instagram.com/reel/… or https://youtu.be/…"/><input value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="Title (what your child will see)"/><div className="add-video-row"><select value={newCategory} onChange={e=>setNewCategory(e.target.value)}>{shared.categories.map(c=><option key={c}>{c}</option>)}</select><select value={newAge} onChange={e=>setNewAge(e.target.value as Age)}>{(['3-5','6-8','9-12'] as const).map(a=><option key={a} value={a}>Age {a}</option>)}</select><button onClick={addVideo}>Add video</button></div>{addMessage&&<p className="add-message">{addMessage}</p>}</div><h3>Manage Approved Videos</h3><div className="manage-filters"><div className="manage-search"><Search/><input value={videoSearch} onChange={e=>setVideoSearch(e.target.value)} placeholder="Search video titles"/></div><select value={videoCategory} onChange={e=>setVideoCategory(e.target.value)}><option>All</option>{shared.categories.map(c=><option key={c}>{c}</option>)}</select></div><div className="approved-list">{filteredManaged.map(video=><div className="approved-row" key={video.id}><Thumbnail video={video}/><div><strong>{video.title}</strong><span>{video.category} · Age {video.age} · {video.source==='instagram'?'Instagram':video.via??'YouTube'}</span>{video.custom&&<button className="remove-video" onClick={()=>shared.removeCustomVideo(video.id)}>Remove</button>}</div><button className={shared.approvedVideos.includes(video.id)?'approved':'blocked'} onClick={()=>shared.toggleApprovedVideo(video.id)}>{shared.approvedVideos.includes(video.id)?'Approved':'Blocked'}</button></div>)}</div></div></div>}
-  {tab==='preferences'&&<div className="parent-scroll"><div className="parent-section"><h3>Search Permissions</h3><div className="permission-row"><span>Allow child search</span><button className={`toggle ${shared.searchAllowed?'on':''}`} onClick={()=>shared.setSearchAllowed(!shared.searchAllowed)}><span/></button></div></div><div className="parent-section"><h3>Parent lock PIN</h3><p className="section-help">In full screen, “Parent lock” keeps the child on the video until this PIN is entered.</p><div className="permission-row"><span>{hasPin?'PIN is set':'No PIN yet'}</span><button className="pin-change" onClick={()=>setPinStep(hasPin?'check':'create')}>{hasPin?'Change PIN':'Set PIN'}</button></div></div><p className="parent-note">Settings are saved on this device and apply straight away.</p></div>}
+  {tab==='preferences'&&<div className="parent-scroll"><div className="parent-section"><h3>Search Permissions</h3><div className="permission-row"><span>Allow child search</span><button className={`toggle ${shared.searchAllowed?'on':''}`} onClick={()=>shared.setSearchAllowed(!shared.searchAllowed)}><span/></button></div></div><div className="parent-section"><h3>Parent lock PIN</h3><p className="section-help">In full screen, “Parent lock” keeps the child on the video until this PIN is entered.</p><div className="permission-row"><span>{hasPin?'PIN is set':'No PIN yet'}</span><button className="pin-change" onClick={()=>setPinStep(hasPin?'check':'create')}>{hasPin?'Change PIN':'Set PIN'}</button></div>{hasPin&&<div className="permission-row"><span>{hasQuestion?'Secret question is set':'No secret question: a forgotten PIN cannot be reset'}</span><button className="pin-change" onClick={()=>setPinStep('checkForQuestion')}>{hasQuestion?'Change':'Set'}</button></div>}{hasPin&&<div className="permission-row"><span>{email?`Recovery email: ${maskEmail(email)}`:'No recovery email'}</span><button className="pin-change" onClick={()=>setPinStep('checkForEmail')}>{email?'Change':'Set'}</button></div>}<p className="section-help">Forgot the PIN? Tap “Forgot PIN?” on the PIN screen, then answer the secret question or get a code by email to choose a new one.</p></div><p className="parent-note">Settings are saved on this device and apply straight away.</p></div>}
   <button className="save-parent" onClick={closeParent}>Save settings</button></section>
-  {pinStep&&<div className="pin-overlay" onClick={e=>e.stopPropagation()}><PinPad key={pinStep} mode={pinStep} title={pinStep==='check'?'Current PIN':'New parent PIN'} onCancel={()=>setPinStep(null)} onDone={()=>{if(pinStep==='check') setPinStep('create'); else{setPinStep(null);setHasPin(true)}}}/></div>}
+  {pinStep&&<div className="pin-overlay" onClick={e=>e.stopPropagation()}>{pinStep==='email'
+    ?<EmailForm onCancel={()=>setPinStep(null)} onDone={()=>{setPinStep(null);setEmail(recoveryEmail())}}/>
+    :pinStep==='question'
+    ?<QuestionForm intro="If the PIN is forgotten, the answer to this question lets you choose a new one. Pick something a child cannot guess." onCancel={()=>setPinStep(null)} onSaved={()=>{setPinStep(null);setHasQuestion(true)}}/>
+    :<PinPad key={pinStep} mode={pinStep==='create'?'create':'check'} title={pinStep==='create'?'New parent PIN':'Current PIN'} onCancel={()=>setPinStep(null)} onDone={result=>{
+      setHasQuestion(Boolean(recoveryQuestion()))
+      setEmail(recoveryEmail())
+      if(pinStep==='checkForQuestion') setPinStep('question')
+      else if(pinStep==='checkForEmail') setPinStep('email')
+      else if(pinStep==='check'&&!result?.reset) setPinStep('create')
+      else{setPinStep(null);setHasPin(true)}
+    }}/>}</div>}
   </div>
 }
 
@@ -837,6 +853,13 @@ export default function App(){
     window.addEventListener('popstate',stay)
     return ()=>window.removeEventListener('popstate',stay)
   },[screenLocked])
+  // The KIDSTube Android app: keep the phone on this app while locked (app pinning), and let
+  // its back button know the screen is locked.
+  useEffect(()=>{
+    const w=window as Window&{kidstubeLocked?:boolean;KidsTubeApp?:{setLocked?:(locked:boolean)=>void}}
+    w.kidstubeLocked=screenLocked
+    try{w.KidsTubeApp?.setLocked?.(screenLocked)}catch{/* not in the app */}
+  },[screenLocked])
   const [kidsLock,setKidsLock]=useParentSetting('kidsLock',site.parent.kidsLock,{key:'kidsLock',default:false})
   const [blockedCategories,setBlockedCategories]=usePersistent<string[]>('blockedCategories',[])
   const allowedCategories=useMemo(()=>catalog.categories.filter(c=>!blockedCategories.includes(c)),[catalog.categories,blockedCategories])
@@ -856,6 +879,13 @@ export default function App(){
     window.addEventListener('resize',onResize)
     return ()=>window.removeEventListener('resize',onResize)
   },[])
+  // Get YouTube's player ready while the child is still choosing, so videos start at once.
+  const warmId=allVideos.find(v=>sourceOf(v)==='youtube')
+  useEffect(()=>{
+    if(!warmId) return
+    const timer=window.setTimeout(()=>warmUpYouTube(externalIdOf(warmId)),1200)
+    return ()=>window.clearTimeout(timer)
+  },[warmId])
   const todayTime=screenTime.day===today()?screenTime:{day:today(),seconds:0,bonus:0}
   const addWatchTime=useCallback((seconds:number)=>setScreenTime(prev=>prev.day===today()?{...prev,seconds:prev.seconds+seconds}:{day:today(),seconds,bonus:0}),[setScreenTime])
   const addBonusMinutes=useCallback((minutes:number)=>setScreenTime(prev=>prev.day===today()?{...prev,bonus:prev.bonus+minutes}:{day:today(),seconds:0,bonus:minutes}),[setScreenTime])

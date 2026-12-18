@@ -89,4 +89,17 @@ create table if not exists audit_log (
   details     jsonb not null default '{}',
   created_at  timestamptz not null default now()
 );
+
+-- parent PIN reset codes sent by email (only a hash of each code is kept)
+create table if not exists pin_reset_codes (
+  id          text primary key,
+  email_hash  text not null,
+  code_hash   text not null,
+  ip          text not null default '',
+  attempts    int not null default 0,
+  expires_at  timestamptz not null,
+  used_at     timestamptz,
+  created_at  timestamptz not null default now()
+);
+create index if not exists pin_reset_codes_created on pin_reset_codes (created_at);
 `
